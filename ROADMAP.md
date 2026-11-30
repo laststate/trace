@@ -13,38 +13,23 @@ Postmortem, Anomaly Events, Chaos Results, Fleet Health, Public Crash API and
 Device DNA). Mock preview mode and integration boundaries remain; this is not
 a claim that every product surface is production-ready.
 
+## Feature freeze (2026-11-30)
+
+Until the **first paying customer**, work stays on the core only:
+ingest → fingerprint → symbolication → UI, plus tenancy, auth and billing.
+Everything else (multi-region, anomaly ML, Memorial/postmortem, soundboard,
+new transports, extra queue backends) was moved to
+[`ROADMAP-future.md`](ROADMAP-future.md). The active queue backend is
+**Postgres only**; Redis/NATS/Cloudflare adapters are kept in code but are not
+supported paths.
+
 ## Near-term (next 3 months)
 
-- [ ] **Multi-region support** — Deploy Trace instances across regions with
-  automatic crash routing based on device location. (control-plane model only;
-  replication backend required)
-- [x] **Enhanced anomaly detection** — ML-based anomaly detection for crash
-  pattern recognition and predictive alerting. (DB-backed, ML pending)
-- [ ] **Custom dashboards** — User-configurable dashboards with drag-and-drop
-  widgets and sharing.
-- [x] **Improved symbolication** — Support for more architectures (ARM64,
-  RISC-V, WebAssembly) and faster symbol resolution. (DB-backed)
-
-## Medium-term (3-6 months)
-
-- [ ] **Real-time streaming** — WebSocket-based real-time crash feed for
-  live monitoring during testing.
-- [x] **Advanced on-call** — Escalation policies, shift swapping, and
-  integration with more scheduling tools. (DB-backed)
-- [ ] **Cost optimization** — Automatic data tiering, compression, and
-  retention policy enforcement.
-- [ ] **API v2** — Modernized API with GraphQL support and improved
-  pagination.
-
-## Long-term (6-12 months)
-
-- [x] **AI-powered postmortems** — Template-based generation complete; LLM integration pending API key.
-- [ ] **Fleet digital twin** — Simulate fleet behavior and predict failures
-  before they occur.
-- [x] **Cross-project analytics** — Correlate crash data across multiple
-  projects and services. (DB-backed)
-- [ ] **Compliance reporting** — Automated compliance reports for SOC 2,
-  ISO 27001, and other frameworks.
+- [ ] **First Trace on real hardware** — board evidence + 90s video (the hero asset).
+- [ ] **Symbolication quality** — file:line in the official slim container
+  (binutils present; in-process DWARF is the P1 follow-up).
+- [ ] **Support surface** — publish what is supported and the SLA per tier.
+- [ ] **Design partners** — 3–5 fleets with a real, non-simulated workload.
 
 ## Completed features
 

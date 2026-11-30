@@ -13,7 +13,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /out/trace ./cmd/trace
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates binutils \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd -r trace && useradd -r -g trace -d /app -s /usr/sbin/nologin trace \
   && mkdir -p /app /data/objects && chown -R trace:trace /app /data

@@ -4,6 +4,20 @@ Observability backend for embedded firmware and hardware fleets. Ingests LEP
 envelopes from Relay, fingerprints crashes into issues, symbolicates against
 uploaded ELF artifacts, and serves the web UI operators use every day.
 
+## Product and editions
+
+Trace is a **revenue product**, not just a reference backend. The SKU tree is
+authoritative in [`laststate/docs/POSITIONING.md`](https://github.com/laststate/laststate/blob/main/docs/POSITIONING.md):
+
+- **Trace Cloud** — managed, multi-tenant: the revenue product.
+- **Trace EE self-host** — paid commercial license for SSO/SAML/OIDC, audit
+  log, retention and quotas on-prem (avoids AGPL §13 for closed deployments).
+- **Trace CE** — AGPL-3.0, single-tenant, core ingest/fingerprint/symbolication/UI.
+
+The `local` deployment mode below is the CE developer/single-tenant mode, **not**
+a free enterprise edition. Enterprise features in local mode are for development
+only and are gated by license (see `O5` in the internal plan).
+
 ```mermaid
 flowchart LR
     latch["Latch (device)"] --> relay["Relay"] --> trace["Trace (ingest / workers / UI)"]
