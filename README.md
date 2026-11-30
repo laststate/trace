@@ -16,7 +16,8 @@ authoritative in [`laststate/docs/POSITIONING.md`](https://github.com/laststate/
 
 The `local` deployment mode below is the CE developer/single-tenant mode, **not**
 a free enterprise edition. Enterprise features in local mode are for development
-only and are gated by license (see `O5` in the internal plan).
+only. The edition boundary and license-gate design are documented in
+[`docs/OPEN_VS_COMMERCIAL.md`](docs/OPEN_VS_COMMERCIAL.md).
 
 ```mermaid
 flowchart LR
