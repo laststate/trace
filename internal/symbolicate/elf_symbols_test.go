@@ -16,7 +16,7 @@ func TestResolveELFMissing(t *testing.T) {
 
 // Build a tiny ELF if possible — otherwise skip.
 func TestResolveELFIfAvailable(t *testing.T) {
-	// Most CI won't have a firmware ELF; just ensure Open path errors cleanly on empty file
+	// Most CI won't have a firmware ELF; ensure Open path errors cleanly on empty file
 	p := filepath.Join(t.TempDir(), "x.elf")
 	_ = os.WriteFile(p, []byte{0x7f, 'E', 'L', 'F'}, 0o644)
 	_, err := ResolveELF(p, []uint64{0x1000})

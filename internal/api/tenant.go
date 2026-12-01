@@ -22,7 +22,7 @@ import (
 //   - Authenticated request WITH X-Org-ID where user is NOT a member → 403.
 //   - OpenUI mode (TRACE_OPEN_UI=true) is a local-dev escape hatch; tenant
 //     middleware remains active, but endpoints that handle OpenUI must opt in
-//     (see requireUI) — this middleware just installs the tenant for callers
+//     (see requireUI) — this middleware installs the tenant for callers
 //     that DO authenticate.
 func (s *Server) activeTenant(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -31,7 +31,7 @@ func TestGCOrphanSweepNoDB(t *testing.T) {
 	r := &gc.Runner{Object: obj, RetentionDays: 0, Store: nil}
 	// will panic/nil if Store nil — skip full
 	if r.Store == nil {
-		// just ensure file exists
+		// ensure file exists
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key))); err != nil {
 			t.Fatal(err)
 		}

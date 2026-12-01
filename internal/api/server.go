@@ -372,8 +372,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]any{"status": "not_ready", "checks": checks})
 		return
 	}
-	// If sslmode=disable is detected, downgrade from 200 to 200 with a
-	// warning marker so probes can distinguish secure vs insecure readiness.
+	// If sslmode=disable is detected, still return 200 but add an
+	// `insecure_defaults` marker so probes can distinguish secure vs insecure readiness.
 	writeJSON(w, 200, map[string]any{"status": "ready", "checks": checks, "version": s.Cfg.AppVersion, "insecure_defaults": insecure})
 }
 

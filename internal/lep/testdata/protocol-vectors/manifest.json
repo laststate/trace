@@ -40,6 +40,12 @@
       "kind": "valid"
     },
     {
+      "id": "valid-latch-powerfail-seal",
+      "path": "valid/latch-powerfail-seal.hex",
+      "kind": "valid",
+      "note": "Envelope carrying TLV 23 (POWERFAIL_SEAL). Host-tested only; no physical brownout HIL evidence."
+    },
+    {
       "id": "crypto-aead-v1",
       "path": "crypto/aead-xchacha-v1.hex",
       "kind": "crypto-aead",

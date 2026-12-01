@@ -600,8 +600,8 @@ var alertHistory []map[string]any
 func seedAlerts() {
 	n := now()
 	alertHistory = []map[string]any{
-		{"id": "ALH-001", "title": "🚨 Novo Erro Fatal no Trace", "body": "1 novo(s) incidente(s) crítico(s) detectado(s).", "severity": "fatal", "timestamp": n.Add(-30 * time.Minute).Format(time.RFC3339), "read": false, "url": "/issues?severity=fatal"},
-		{"id": "ALH-002", "title": "⚠️ Novo Incidente Registrado", "body": "Identificados novos problemas abertos (18 total).", "severity": "warning", "timestamp": n.Add(-2 * time.Hour).Format(time.RFC3339), "read": true, "url": "/issues"},
-		{"id": "ALH-003", "title": "💀 Dead Job na Fila", "body": "Um job de background atingiu o limite máximo de tentativas.", "severity": "error", "timestamp": n.Add(-6 * time.Hour).Format(time.RFC3339), "read": true, "url": "/dead"},
+		{"id": "ALH-001", "title": "🚨 New fatal error in Trace", "body": "1 new critical incident detected.", "severity": "fatal", "timestamp": n.Add(-30 * time.Minute).Format(time.RFC3339), "read": false, "url": "/issues?severity=fatal"},
+		{"id": "ALH-002", "title": "⚠️ New incident recorded", "body": "New open issues identified (18 total).", "severity": "warning", "timestamp": n.Add(-2 * time.Hour).Format(time.RFC3339), "read": true, "url": "/issues"},
+		{"id": "ALH-003", "title": "💀 Dead job in queue", "body": "A background job reached the maximum number of attempts.", "severity": "error", "timestamp": n.Add(-6 * time.Hour).Format(time.RFC3339), "read": true, "url": "/dead"},
 	}
 }
