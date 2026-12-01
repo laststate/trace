@@ -1,30 +1,30 @@
-# Trace — features congeladas até o primeiro cliente pagante
+# Trace — features frozen until the first paying customer
 
-**Decisão 2026-11-30.** Estas features existem ou foram planejadas, mas estão
-**fora do roadmap ativo**. Não recebem trabalho novo, novos backends nem
-documentação de suporte até que haja o primeiro cliente pagante e a superfície
-de suporte caiba em uma pessoa.
+**Decision 2026-11-30.** These features exist or were planned, but are
+**outside the active roadmap**. They get no new work, no new backends, and no
+support documentation until there is a first paying customer and the
+support surface fits one person.
 
-| Feature | Estado atual | Motivo do freeze |
-|---------|--------------|------------------|
-| Multi-region / replicação | planejado (control-plane only) | Sem backend de replicação; custo de operação alto |
-| Anomaly detection "ML" | DB-backed, ML pendente | Sem sinal real de cliente; risco de feature vazia |
-| Fleet digital twin | planejado | Especulativo |
-| AI-powered postmortems / Memorial wall | DB-backed / template | Não é o wedge de venda |
-| Soundboard para incidentes | implementado | Distração do core |
-| Custom dashboards (drag-and-drop) | planejado | Superfície de UI grande |
-| WebSocket real-time streaming | planejado | Não bloqueia MVP |
-| Filas Redis / NATS / Cloudflare | implementadas | **Fica apenas Postgres** como backend ativo |
-| Novos transportes | planejado | Nenhum cliente pediu |
-| API v2 / GraphQL | planejado | API v1 atende ao piloto |
-| Compliance reporting (SOC2/ISO) | planejado | Depende de programa de compliance real |
-| Cross-project analytics | DB-backed | Secundário |
+| Feature | Current state | Reason for freeze |
+|---------|---------------|-------------------|
+| Multi-region / replication | planned (control-plane only) | No replication backend; high operating cost |
+| Anomaly detection "ML" | DB-backed, ML pending | No real customer signal; risk of an empty feature |
+| Fleet digital twin | planned | Speculative |
+| AI-powered postmortems / Memorial wall | DB-backed / template | Not the sales wedge |
+| Incident soundboard | implemented | Distraction from the core |
+| Custom dashboards (drag-and-drop) | planned | Large UI surface |
+| WebSocket real-time streaming | planned | Doesn't block the MVP |
+| Redis / NATS / Cloudflare queues | implemented | **Postgres only** as the active backend |
+| New transports | planned | No customer has asked |
+| API v2 / GraphQL | planned | API v1 serves the pilot |
+| Compliance reporting (SOC2/ISO) | planned | Depends on a real compliance program |
+| Cross-project analytics | DB-backed | Secondary |
 
-## Critério de reentrada
+## Re-entry criteria
 
-Uma feature volta ao roadmap ativo quando há **cliente pagante nomeado** que a
-pede, com evidência de que o core (ingest → fingerprint → symbolication → UI,
-tenancy, auth, billing) já está estável. Registrar o cliente e a evidência neste
-arquivo antes de reabrir.
+A feature returns to the active roadmap when a **named paying customer**
+asks for it, with evidence that the core (ingest → fingerprint → symbolication → UI,
+tenancy, auth, billing) is already stable. Record the customer and the evidence in this
+file before reopening.
 
-Ver também `laststate/docs/POSITIONING.md` (SKU tree) e o ledger interno `O4`.
+See also `laststate/docs/POSITIONING.md` (SKU tree) and the internal ledger `O4`.

@@ -27,7 +27,7 @@ func TestInspectMissing(t *testing.T) {
 }
 
 func TestWriteTempAndInspectRoundTripIfELF(t *testing.T) {
-	// skip if no sample — just WriteTemp
+	// skip if no sample — WriteTemp
 	raw := []byte{0x7f, 'E', 'L', 'F', 1, 1, 1}
 	// minimal not valid full ELF — Inspect may fail
 	tmp, err := artifact.WriteTemp(raw)

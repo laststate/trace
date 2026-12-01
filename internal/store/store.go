@@ -1227,8 +1227,8 @@ RETURNING id,project_id,issue_id,markdown,status,generated_at`,
 
 // --- Issue Comments ---
 
-// Note: ListIssueComments and AddIssueComment are defined in phase2.go
-// Note: ListEventsByIssueInProject is defined in complete.go
+// ListIssueComments and AddIssueComment are defined in phase2.go.
+// ListEventsByIssueInProject is defined in complete.go.
 
 // --- PR Records ---
 

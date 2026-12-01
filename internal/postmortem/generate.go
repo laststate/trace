@@ -1,6 +1,6 @@
 // Package postmortem generates automated crash postmortem reports.
 // Uses the Trace admin API to call an external LLM (customer's API key)
-// to synthesize a comprehensive incident report from crash data.
+// to synthesize an incident report from crash data.
 //
 // Configuration:
 //
@@ -132,16 +132,13 @@ func (m *Manager) Generate(ctx context.Context, issue IssueData) (*PostmortemRep
 		return nil, fmt.Errorf("daily postmortem quota exceeded (limit: %d)", m.cfg.MaxFree)
 	}
 
-	// Build the prompt for the LLM
 	prompt := m.buildPrompt(issue)
 
-	// Call the LLM API
 	markdown, err := m.callLLM(ctx, prompt)
 	if err != nil {
 		return nil, fmt.Errorf("LLM API call failed: %w", err)
 	}
 
-	// Parse the response into a structured report
 	report := m.parseResponse(markdown, issue)
 	report.GeneratedAt = time.Now().UTC()
 

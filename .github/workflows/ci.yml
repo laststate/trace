@@ -25,8 +25,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          # Match current stdlib security patches (govulncheck).
-          go-version: "1.26.x"
+          # Single source of truth: go.mod (matches Dockerfile golang:1.25).
+          # check-latest resolves the newest patch of that minor line, so CI
+          # runs the same toolchain the image ships and govulncheck sees a
+          # patched stdlib.
+          go-version-file: go.mod
+          check-latest: true
       - name: Vet
         run: go vet ./...
       - name: Protocol LEP goldens (vendored)

@@ -34,7 +34,7 @@ assert(!badMagic.valid, 'bad magic should be invalid')
 // Test decodeLEP with valid header (LSTP magic, version 1, 0 payload)
 // Header: LSTP (4) + version u16 LE (1) + payload_len u32 LE (0) + flags u8 (0) + CRC u32 LE
 // CRC of first 12 bytes: we need to compute it
-// For a simple test, just verify the structure parsing doesn't crash
+// For a simple test, verify the structure parsing doesn't crash
 const validHeaderHex = '4C535450010000000000000000000000000000000000000000000000000000000000'
 const valid = decodeLEP(validHeaderHex)
 // This may not pass CRC validation but should parse the header

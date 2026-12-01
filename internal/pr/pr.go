@@ -133,10 +133,8 @@ func (m *Manager) CreatePRForCrash(ctx context.Context, issueID string, title st
 
 	branchName := fmt.Sprintf("fix/crash-%s", issueID)
 
-	// Create the PR body
 	body := m.buildPRBody(title, suspectCommits, stackTrace, issueID)
 
-	// Create the PR via GitHub API
 	result, err := m.createGitHubPR(ctx, branchName, title, body)
 	if err != nil {
 		// Fallback to GitLab if GitHub fails

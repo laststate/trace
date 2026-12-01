@@ -37,8 +37,8 @@ func main() {
 			"deployment", cfg.Deployment)
 	}
 
-	// Generate random admin password if empty and Bootstrap is enabled.
-	// This ensures the admin user always has a strong password.
+	// Generate a random admin password if empty and Bootstrap is enabled,
+	// so the admin user always has a strong password.
 	if cfg.Bootstrap && cfg.AdminPassword == "" {
 		cfg.AdminPassword = generateRandomPassword(24)
 		log.Info("generated random admin password", "length", len(cfg.AdminPassword))
