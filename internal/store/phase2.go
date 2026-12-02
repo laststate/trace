@@ -744,6 +744,20 @@ WHERE id=$1 AND project_id=$2`, id, projectID, userID)
 	return nil
 }
 
+// SilenceIssueByFingerprint silences the issue matching a fingerprint. Used by
+// slash commands, which identify incidents by fingerprint rather than id.
+func (s *Store) SilenceIssueByFingerprint(ctx context.Context, projectID uuid.UUID, fingerprint string, until time.Time) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET silenced_until=$3 WHERE project_id=$1 AND fingerprint=$2`, projectID, fingerprint, until)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SilenceIssue suppresses notifications for an issue until the given time.
 func (s *Store) SilenceIssue(ctx context.Context, projectID, id uuid.UUID, until time.Time) error {
 	tag, err := s.Pool.Exec(ctx, `

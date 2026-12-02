@@ -135,6 +135,35 @@ func parseDiscordAction(body []byte) (ChatAction, error) {
 	return a, nil
 }
 
+func parseSlackCommand(command, text, user, channel string) ChatAction {
+	fields := strings.Fields(text)
+	a := ChatAction{User: user, Channel: channel}
+	if len(fields) == 0 {
+		return a
+	}
+	a.Action = fields[0]
+	switch a.Action {
+	case "silence":
+		if len(fields) > 1 {
+			a.IssueID = fields[1] // fingerprint for slash commands
+		}
+		if len(fields) > 2 {
+			a.Option = fields[2]
+		} else {
+			a.Option = "1h"
+		}
+	case "fleet":
+		if len(fields) > 1 {
+			a.Option = fields[1]
+		}
+	case "issue":
+		if len(fields) > 1 {
+			a.IssueID = fields[1]
+		}
+	}
+	return a
+}
+
 func (s *Server) publishChatAction(a ChatAction) {
 	s.Events().Publish("issue_update", map[string]any{
 		"issue_id": a.IssueID,
@@ -229,6 +258,66 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 	}
 }
 
+func (s *Server) applySlackCommand(r *http.Request, a ChatAction) string {
+	project, err := s.Store.DefaultProject(r.Context())
+	if err != nil {
+		return "project unavailable"
+	}
+	switch a.Action {
+	case "silence":
+		d, err := parseSilenceDuration(a.Option)
+		if err != nil {
+			return err.Error()
+		}
+		until := time.Now().Add(d)
+		if id, perr := uuid.Parse(a.IssueID); perr == nil {
+			err = s.Store.SilenceIssue(r.Context(), project.ID, id, until)
+		} else {
+			err = s.Store.SilenceIssueByFingerprint(r.Context(), project.ID, a.IssueID, until)
+		}
+		if err != nil {
+			return "could not silence: " + err.Error()
+		}
+		s.publishChatAction(a)
+		return fmt.Sprintf("Silenced %s for %s", a.IssueID, d)
+	case "issue":
+		id, err := uuid.Parse(a.IssueID)
+		if err != nil {
+			return "invalid issue id"
+		}
+		iss, err := s.Store.GetIssueForWorker(r.Context(), project.ID, id)
+		if err != nil {
+			return "issue not found"
+		}
+		return fmt.Sprintf("*%s*\nseverity=%s status=%s events=%d", iss.Title, iss.Severity, iss.Status, iss.EventCount)
+	case "oncall":
+		return "oncall routing is not configured in this deployment"
+	case "fleet":
+		return fmt.Sprintf("fleet view for release %s is not supported here; open Trace", a.Option)
+	default:
+		return "unknown command. Try `/trace issue <id>`, `/trace silence <fp> 2h`, `/trace oncall`, `/trace fleet <release>`"
+	}
+}
+
+func (s *Server) apiChatOpsSlackCommand(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, 400, "bad_body", err.Error(), false)
+		return
+	}
+	if err := verifySlackSignature(os.Getenv("TRACE_CHATOPS_SLACK_SIGNING_SECRET"), r, body); err != nil {
+		writeErr(w, 401, "bad_signature", err.Error(), false)
+		return
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		writeErr(w, 400, "bad_payload", err.Error(), false)
+		return
+	}
+	action := parseSlackCommand(values.Get("command"), values.Get("text"), values.Get("user_id"), values.Get("channel_id"))
+	writeJSON(w, 200, map[string]any{"response_type": "ephemeral", "text": s.applySlackCommand(r, action)})
+}
+
 func (s *Server) apiChatOpsSlack(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -254,6 +343,45 @@ func (s *Server) apiChatOpsSlack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"text": s.applyChatAction(r, action), "response_type": "ephemeral"})
+}
+
+func verifyTelegramSecret(r *http.Request, secret string) bool {
+	if secret == "" {
+		return false
+	}
+	return hmac.Equal([]byte(secret), []byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token")))
+}
+
+func (s *Server) apiChatOpsTelegram(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, 400, "bad_body", err.Error(), false)
+		return
+	}
+	if !verifyTelegramSecret(r, os.Getenv("TRACE_CHATOPS_TELEGRAM_SECRET_TOKEN")) {
+		writeErr(w, 401, "bad_secret", "invalid telegram secret token", false)
+		return
+	}
+	var update struct {
+		Message struct {
+			Text string `json:"text"`
+			From struct {
+				ID int64 `json:"id"`
+			} `json:"from"`
+			Chat struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(body, &update); err != nil || update.Message.Text == "" {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	// Telegram commands mirror the Slack slash-command shapes after /trace.
+	text := strings.TrimPrefix(update.Message.Text, "/trace")
+	action := parseSlackCommand("/trace", strings.TrimSpace(text), fmt.Sprint(update.Message.From.ID), fmt.Sprint(update.Message.Chat.ID))
+	_ = s.applySlackCommand(r, action)
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) apiChatOpsDiscord(w http.ResponseWriter, r *http.Request) {
