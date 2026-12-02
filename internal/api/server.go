@@ -713,7 +713,7 @@ func (s *Server) acceptOne(r *http.Request, projectID uuid.UUID, eventID string,
 		}
 		return store.IngestResult{}, "internal", err.Error(), true, err
 	}
-	if !res.Duplicate {
+	if !res.Duplicate || res.Event.State == "persisted" {
 		if err := s.enqueueProcess(r.Context(), projectID, res.Event.ID); err != nil {
 			return store.IngestResult{}, "queue_error", err.Error(), true, err
 		}

@@ -41,6 +41,13 @@ func (q *MemoryQueue) Enqueue(ctx context.Context, typ string, payload any) erro
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if eventID := processEventID(typ, raw); eventID != "" {
+		for _, job := range q.jobs {
+			if job.Type == typ && activeJobStatus(job.status) && processEventID(job.Type, job.Payload) == eventID {
+				return nil
+			}
+		}
+	}
 	id := uuid.New()
 	q.jobs[id] = &memJob{
 		Job:       Job{ID: id, Type: typ, Payload: raw, Attempt: 0},

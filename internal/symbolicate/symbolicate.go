@@ -16,6 +16,7 @@ import (
 const (
 	maxAddresses = 64
 	maxOutput    = 1 << 20
+	maxStderr    = 64 << 10
 	defaultTO    = 5 * time.Second
 )
 
@@ -120,17 +121,45 @@ func runSandboxed(bin, style, absArtifact string, addresses []uint64) ([]Frame, 
 		"NO_PROXY=*", "no_proxy=*",
 	}
 	cmd.Stdin = nil
-	var stdout, stderr bytes.Buffer
+	stdout := cappedBuffer{limit: maxOutput}
+	stderr := cappedBuffer{limit: maxStderr}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	// CPU soft limit via context timeout (defaultTO); memory/output capped below
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%w (%s)", err, strings.TrimSpace(stderr.String()))
+		stderrText := strings.TrimSpace(stderr.String())
+		if stderr.overflow {
+			stderrText += " (truncated)"
+		}
+		return nil, fmt.Errorf("%w (%s)", err, stderrText)
 	}
-	if stdout.Len() > maxOutput {
-		return nil, fmt.Errorf("symbolizer output too large")
+	if stdout.overflow {
+		return nil, fmt.Errorf("symbolizer output exceeded %d byte limit", maxOutput)
+	}
+	if stderr.overflow {
+		return nil, fmt.Errorf("symbolizer stderr exceeded %d byte limit", maxStderr)
 	}
 	return parseOutput(addresses, stdout.String(), style), nil
+}
+
+type cappedBuffer struct {
+	bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := b.limit - b.Len()
+	if remaining > 0 {
+		size := min(len(p), remaining)
+		_, _ = b.Buffer.Write(p[:size])
+	}
+	if n > remaining {
+		b.overflow = true
+	}
+	// Continue draining subprocess output while keeping stored data bounded.
+	return n, nil
 }
 
 func parseOutput(addresses []uint64, output, style string) []Frame {

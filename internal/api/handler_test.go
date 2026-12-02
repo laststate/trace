@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,19 @@ import (
 	"github.com/laststate/trace/internal/queue"
 	"github.com/laststate/trace/internal/store"
 )
+
+type failFirstEnqueue struct {
+	queue.Jober
+	failed bool
+}
+
+func (q *failFirstEnqueue) Enqueue(ctx context.Context, typ string, payload any) error {
+	if !q.failed {
+		q.failed = true
+		return errors.New("simulated queue outage")
+	}
+	return q.Jober.Enqueue(ctx, typ, payload)
+}
 
 func testAPI(t *testing.T) (*api.Server, *store.Store, string) {
 	t.Helper()
@@ -164,6 +178,71 @@ func TestIngestRequiresAuthAndScope(t *testing.T) {
 	h.ServeHTTP(rr3, req3)
 	if rr3.Code != 403 && rr3.Code != 401 {
 		t.Fatalf("scope %d %s", rr3.Code, rr3.Body.String())
+	}
+}
+
+func TestIngestRetryRecoversPersistedEventAfterQueueFailure(t *testing.T) {
+	s, _, secret := testAPI(t)
+	memory := queue.NewMemory()
+	s.Queue = &failFirstEnqueue{Jober: memory}
+	raw, err := lep.Encode(lep.Header{Type: lep.TypeError, Architecture: 1, Sequence: 1, EventID: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idempotencyKey := "queue-recovery-" + time.Now().Format("20060102150405.000000000")
+	h := s.Handler()
+
+	post := func(key string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/ingest", bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Idempotency-Key", key)
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	if rr := post(idempotencyKey); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first ingest should report queue outage, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := post(idempotencyKey); rr.Code != http.StatusAccepted {
+		t.Fatalf("retry should recover persisted event, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr := post(idempotencyKey); rr.Code != http.StatusAccepted {
+		t.Fatalf("additional duplicate retry should be accepted, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	depth, err := memory.Depth(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if depth != 1 {
+		t.Fatalf("expected exactly one active processing job after retries, got %d", depth)
+	}
+
+	s.Queue = nil
+	fallbackKey := idempotencyKey + "-fallback"
+	firstFallback := post(fallbackKey)
+	if firstFallback.Code != http.StatusAccepted {
+		t.Fatalf("fallback ingest failed, got %d: %s", firstFallback.Code, firstFallback.Body.String())
+	}
+	var receipt struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(firstFallback.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if rr := post(fallbackKey); rr.Code != http.StatusAccepted {
+		t.Fatalf("fallback duplicate failed, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var activeJobs int
+	if err := s.Store.Pool.QueryRow(context.Background(), `
+SELECT COUNT(*) FROM jobs
+WHERE type='process_event' AND payload->>'event_id'=$1
+  AND status IN ('ready','retry','leased')`, receipt.ID).Scan(&activeJobs); err != nil {
+		t.Fatal(err)
+	}
+	if activeJobs != 1 {
+		t.Fatalf("expected exactly one active fallback processing job, got %d", activeJobs)
 	}
 }
 

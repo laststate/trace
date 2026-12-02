@@ -46,6 +46,56 @@ func TestMemoryQueueLifecycle(t *testing.T) {
 	assert.Equal(t, int64(0), depth)
 }
 
+func TestMemoryQueueDeduplicatesActiveProcessEventJobs(t *testing.T) {
+	q := NewMemory()
+	ctx := context.Background()
+	payload := map[string]string{"event_id": "event-unique", "project_id": "project-unique"}
+
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err := q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), depth)
+
+	job, err := q.Claim(ctx, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err = q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), depth)
+
+	require.NoError(t, q.Complete(ctx, job.ID, job.Lease))
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err = q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), depth)
+}
+
+func TestNATSQueueDeduplicatesActiveProcessEventJobs(t *testing.T) {
+	q := NewNATSLocal()
+	ctx := context.Background()
+	payload := map[string]string{"event_id": "event-unique", "project_id": "project-unique"}
+
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err := q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), depth)
+
+	job, err := q.Claim(ctx, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err = q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), depth)
+
+	require.NoError(t, q.Complete(ctx, job.ID, job.Lease))
+	require.NoError(t, q.Enqueue(ctx, "process_event", payload))
+	depth, err = q.Depth(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), depth)
+}
+
 // TestMemoryQueueRetryOnFail validates retry behavior on job failure.
 func TestMemoryQueueRetryOnFail(t *testing.T) {
 	q := NewMemory()

@@ -37,6 +37,68 @@ func TestOverview(t *testing.T) {
 	}
 }
 
+func TestOverviewHourlyMetricsAreConsistent(t *testing.T) {
+	data := Overview()
+	hourly := data["events_hourly"].([]map[string]any)
+	severityHourly := data["severity_hourly"].([]map[string]any)
+	severity24 := data["severity_24h"].(map[string]any)
+	trend := data["events_trend"].([]map[string]any)
+
+	var eventTotal, okTotal, warnTotal, errTotal int
+	for i, event := range hourly {
+		count := event["count"].(int)
+		severity := severityHourly[i]
+		ok := severity["ok"].(int)
+		warn := severity["warn"].(int)
+		err := severity["err"].(int)
+		if ok+warn+err != count {
+			t.Errorf("hour %d severity total = %d, want event count %d", i, ok+warn+err, count)
+		}
+		eventTotal += count
+		okTotal += ok
+		warnTotal += warn
+		errTotal += err
+	}
+
+	if eventTotal != data["events_today"].(int) {
+		t.Errorf("hourly event total = %d, want events_today %d", eventTotal, data["events_today"])
+	}
+	if okTotal != severity24["ok"].(int) || warnTotal != severity24["warn"].(int) || errTotal != severity24["err"].(int) {
+		t.Errorf("hourly severity totals (%d, %d, %d) do not match severity_24h (%v)", okTotal, warnTotal, errTotal, severity24)
+	}
+
+	var eventsLast7d, eventsLast14d int
+	for i, day := range trend {
+		count := day["count"].(int)
+		eventsLast14d += count
+		if i >= len(trend)-7 {
+			eventsLast7d += count
+		}
+	}
+	var severityTotal, pipelineTotal, architectureTotal, statusTotal int
+	for _, row := range data["by_severity"].([]map[string]any) {
+		severityTotal += row["count"].(int)
+	}
+	for _, row := range data["by_pipeline"].([]map[string]any) {
+		pipelineTotal += row["count"].(int)
+	}
+	for _, row := range data["by_architecture"].([]map[string]any) {
+		architectureTotal += row["count"].(int)
+	}
+	for _, row := range data["by_status"].([]map[string]any) {
+		statusTotal += row["count"].(int)
+	}
+	if severityTotal != eventsLast7d || pipelineTotal != eventsLast7d {
+		t.Errorf("7d aggregates (severity %d, pipeline %d) do not match trend total %d", severityTotal, pipelineTotal, eventsLast7d)
+	}
+	if architectureTotal != eventsLast14d {
+		t.Errorf("architecture total %d does not match 14d trend total %d", architectureTotal, eventsLast14d)
+	}
+	if statusTotal != data["open_issues"].(int)+data["resolved_issues"].(int) {
+		t.Errorf("issue status total %d does not match issue totals", statusTotal)
+	}
+}
+
 func TestIssuesPage(t *testing.T) {
 	data := IssuesPage(0, 25)
 	items := data["items"].([]map[string]any)

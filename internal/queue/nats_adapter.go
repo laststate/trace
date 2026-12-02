@@ -36,6 +36,13 @@ func (q *NATSQueue) Enqueue(ctx context.Context, typ string, payload any) error 
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if eventID := processEventID(typ, raw); eventID != "" {
+		for _, job := range q.byID {
+			if job.Type == typ && activeJobStatus(job.status) && processEventID(job.Type, job.Payload) == eventID {
+				return nil
+			}
+		}
+	}
 	id := uuid.New()
 	j := &memJob{
 		Job:       Job{ID: id, Type: typ, Payload: raw},

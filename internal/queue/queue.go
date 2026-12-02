@@ -131,9 +131,50 @@ func (q *Queue) Enqueue(ctx context.Context, typ string, payload any) error {
 	if len(raw) > MaxPayloadSize {
 		return fmt.Errorf("job payload too large: %d bytes (max %d)", len(raw), MaxPayloadSize)
 	}
-	// Deduplicate ready process_event jobs for same event_id when payload matches
+	if eventID := processEventID(typ, raw); eventID != "" {
+		tx, err := q.Pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, typ+":"+eventID); err != nil {
+			return err
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `
+SELECT EXISTS(
+  SELECT 1 FROM jobs
+  WHERE type='process_event' AND payload->>'event_id'=$1 AND status IN ('ready','retry','leased')
+)`, eventID).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return tx.Commit(ctx)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO jobs(type,payload,status) VALUES($1,$2,'ready')`, typ, raw); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	_, err = q.Pool.Exec(ctx, `INSERT INTO jobs(type,payload,status) VALUES($1,$2,'ready')`, typ, raw)
 	return err
+}
+
+func processEventID(typ string, raw []byte) string {
+	if typ != "process_event" {
+		return ""
+	}
+	var payload struct {
+		EventID string `json:"event_id"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	return payload.EventID
+}
+
+func activeJobStatus(status string) bool {
+	return status == "ready" || status == "retry" || status == "leased"
 }
 
 // ScanZombies finds jobs that are still in 'leased' status but whose lease
