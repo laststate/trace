@@ -173,6 +173,8 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 			return "could not resolve: " + err.Error()
 		}
 		s.publishChatAction(a)
+		// Best-effort: keep the public status page in sync.
+		_ = s.Store.RefreshPublicStatusPage(r.Context())
 		// Best-effort auto-postmortem from Trace's own evidence.
 		if _, perr := s.Store.CreatePostmortem(r.Context(), project.ID, id, postmortem.MinimalMarkdown(postmortem.IssueData{
 			ID: iss.ID.String(), Title: iss.Title, Severity: iss.Severity, Fingerprint: iss.Fingerprint,

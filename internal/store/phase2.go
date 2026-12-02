@@ -723,6 +723,13 @@ SELECT thread_id FROM notify_threads WHERE project_id=$1 AND issue_id=$2 AND cha
 	return id, err
 }
 
+// RefreshPublicStatusPage re-computes the public crash stats materialized
+// view. Best-effort: a public status page must not fail incident handling.
+func (s *Store) RefreshPublicStatusPage(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `REFRESH MATERIALIZED VIEW CONCURRENTLY public_crash_stats`)
+	return err
+}
+
 // AcknowledgeIssue records that a human took ownership of an incident in chat.
 func (s *Store) AcknowledgeIssue(ctx context.Context, projectID, id uuid.UUID, userID *uuid.UUID) error {
 	tag, err := s.Pool.Exec(ctx, `
