@@ -498,11 +498,11 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 	if kind == "new_fatal_issue" {
 		kinds = append(kinds, "new_issue")
 	}
-	payload := map[string]any{
+	payload := notify.WithEvidence(map[string]any{
 		"type":       kind,
 		"issue":      issue,
 		"project_id": projectID.String(),
-	}
+	}, notify.Evidence{EventID: issueID.String()})
 
 	// legacy alert_rules webhook path
 	for _, k := range kinds {

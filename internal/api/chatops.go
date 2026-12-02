@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/laststate/trace/internal/postmortem"
 	"github.com/laststate/trace/internal/store"
 )
 
@@ -167,10 +168,19 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		if err != nil {
 			return "project unavailable"
 		}
-		if _, err := s.Store.UpdateIssueStatus(r.Context(), project.ID, id, "resolved"); err != nil {
+		iss, err := s.Store.UpdateIssueStatus(r.Context(), project.ID, id, "resolved")
+		if err != nil {
 			return "could not resolve: " + err.Error()
 		}
 		s.publishChatAction(a)
+		// Best-effort auto-postmortem from Trace's own evidence.
+		if _, perr := s.Store.CreatePostmortem(r.Context(), project.ID, id, postmortem.MinimalMarkdown(postmortem.IssueData{
+			ID: iss.ID.String(), Title: iss.Title, Severity: iss.Severity, Fingerprint: iss.Fingerprint,
+			EventCount: int(iss.EventCount), AffectedDevices: int(iss.AffectedDevices),
+			FirstSeen: iss.FirstSeen.Format(time.RFC3339), LastSeen: iss.LastSeen.Format(time.RFC3339),
+		}), "generated"); perr != nil {
+			// resolution already happened; postmortem is supplementary
+		}
 		return "Issue resolved in Trace"
 	case "ack":
 		project, id, err := s.chatIssue(r, a.IssueID)
