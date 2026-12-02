@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,28 +23,54 @@ type EscalationPolicy struct {
 	Levels  json.RawMessage `json:"levels"`
 }
 
-// WhoIsOnCall returns emails currently on shift (local weekday/minute, timezone ignored → UTC).
+func shiftCovers(at time.Time, loc *time.Location, weekday, start, end int) bool {
+	local := at.In(loc)
+	localWeekday := int(local.Weekday())
+	minute := local.Hour()*60 + local.Minute()
+	switch {
+	case start < end:
+		return localWeekday == weekday && minute >= start && minute < end
+	case start > end:
+		prevWeekday := (localWeekday + 6) % 7
+		return (localWeekday == weekday && minute >= start) ||
+			(prevWeekday == weekday && minute < end)
+	default:
+		return false
+	}
+}
+
+// WhoIsOnCall returns the distinct email addresses currently on shift, using
+// each schedule's configured IANA timezone.
 func (s *Store) WhoIsOnCall(ctx context.Context, projectID uuid.UUID, at time.Time) ([]string, error) {
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	wd := int(at.Weekday())
-	min := at.Hour()*60 + at.Minute()
 	rows, err := s.Pool.Query(ctx, `
-SELECT DISTINCT sh.user_email
+SELECT sh.user_email, sc.timezone, sh.weekday, sh.start_minute, sh.end_minute
 FROM oncall_shifts sh
 JOIN oncall_schedules sc ON sc.id = sh.schedule_id
-WHERE sc.project_id=$1 AND sc.enabled
-  AND sh.weekday=$2 AND sh.start_minute <= $3 AND sh.end_minute > $3`, projectID, wd, min)
+WHERE sc.project_id=$1 AND sc.enabled`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := make([]string, 0)
+	seen := make(map[string]struct{})
 	for rows.Next() {
-		var e string
-		if rows.Scan(&e) == nil {
-			out = append(out, e)
+		var email, timezone string
+		var weekday, start, end int
+		if err := rows.Scan(&email, &timezone, &weekday, &start, &end); err != nil {
+			return nil, err
+		}
+		loc, err := time.LoadLocation(timezone)
+		if err != nil {
+			return nil, fmt.Errorf("load on-call timezone %q: %w", timezone, err)
+		}
+		if shiftCovers(at, loc, weekday, start, end) {
+			if _, ok := seen[email]; !ok {
+				seen[email] = struct{}{}
+				out = append(out, email)
+			}
 		}
 	}
 	return out, rows.Err()
@@ -70,6 +97,9 @@ func (s *Store) CreateOncallSchedule(ctx context.Context, projectID uuid.UUID, n
 	if tz == "" {
 		tz = "UTC"
 	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return OncallSchedule{}, fmt.Errorf("invalid on-call timezone %q: %w", tz, err)
+	}
 	var o OncallSchedule
 	err := s.Pool.QueryRow(ctx, `
 INSERT INTO oncall_schedules(project_id,name,timezone) VALUES($1,$2,$3)
@@ -78,8 +108,11 @@ RETURNING id,name,timezone,enabled`, projectID, name, tz).Scan(&o.ID, &o.Name, &
 }
 
 func (s *Store) AddOncallShift(ctx context.Context, scheduleID uuid.UUID, email string, weekday, startMin, endMin int) error {
-	if endMin <= startMin {
-		endMin = 1440
+	if weekday < 0 || weekday > 6 {
+		return fmt.Errorf("weekday must be between 0 and 6")
+	}
+	if startMin < 0 || startMin >= 1440 || endMin < 0 || endMin > 1440 || endMin == startMin {
+		return fmt.Errorf("invalid on-call shift time range")
 	}
 	_, err := s.Pool.Exec(ctx, `
 INSERT INTO oncall_shifts(schedule_id,user_email,weekday,start_minute,end_minute)
