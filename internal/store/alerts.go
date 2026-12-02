@@ -192,6 +192,36 @@ func (s *Store) EnqueueJob(ctx context.Context, typ string, payload any) error {
 			}
 		}
 	}
+	if typ == "process_event" {
+		var job struct {
+			EventID string `json:"event_id"`
+		}
+		if json.Unmarshal(raw, &job) == nil && job.EventID != "" {
+			tx, err := s.Pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, typ+":"+job.EventID); err != nil {
+				return err
+			}
+			var active bool
+			if err := tx.QueryRow(ctx, `
+SELECT EXISTS(
+  SELECT 1 FROM jobs
+  WHERE type='process_event' AND payload->>'event_id'=$1 AND status IN ('ready','retry','leased')
+)`, job.EventID).Scan(&active); err != nil {
+				return err
+			}
+			if active {
+				return tx.Commit(ctx)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO jobs(type,payload,status,project_id) VALUES($1,$2,'ready',$3)`, typ, raw, projectID); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+	}
 	_, err = s.Pool.Exec(ctx, `INSERT INTO jobs(type,payload,status,project_id) VALUES($1,$2,'ready',$3)`, typ, raw, projectID)
 	return err
 }

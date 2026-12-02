@@ -39,6 +39,12 @@ export const NAV: { id: View; label: string; section?: string }[] = [
   { id: 'settings', label: 'Settings' },
 ]
 
+/** Kept in the sidebar; everything else stays reachable under "More". */
+export const PRIMARY_NAV_IDS: View[] = [
+  'overview', 'issues', 'events', 'devices', 'releases',
+  'fleet-health', 'anomaly', 'alerts', 'projects', 'settings',
+]
+
 export function isView(s: string | undefined): s is View {
   return !!s && NAV.some(n => n.id === s)
 }

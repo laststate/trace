@@ -2,19 +2,19 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, setToken, token } from './api'
 import {
-  AreaChart, DualAreaChart, DualLineChart, StackedBarChart, MiniBarSpark,
-  Donut, HBarList, Sparkline, sevClass, issueCode, COLORS, fmtCompact,
+  AreaChart, Donut, DualAreaChart, DualLineChart, HBarList, StackedBarChart,
+  sevClass, issueCode, COLORS, fmtCompact,
   seriesToCSV, downloadText,
   type StackedBar,
 } from './charts'
 import {
   Activity, AlertTriangle, Archive, BarChart3, Bell, BellOff, Check, ChevronRight,
-  ExternalLink, Gauge, LogIn, LogOut, NavIcon, RefreshCw, Search, Settings, Shield,
-  Volume2, VolumeX, X,
+  ExternalLink, Gauge, LogIn, LogOut, NavIcon, PanelLeftClose, PanelLeftOpen, RefreshCw,
+  Search, Shield, Volume2, VolumeX, X,
 } from './icons'
 import { BootSplash, BrandLogo, Loading } from './Loading'
 import { useLiveStream } from './live'
-import { NAV, type View, isView } from './nav'
+import { NAV, PRIMARY_NAV_IDS, type View, isView } from './nav'
 import {
   isNotificationSupported,
   getNotificationPermission,
@@ -68,6 +68,8 @@ function LazyPage({ children }: { children: React.ReactNode }) {
 // Views whose load() returns null — they fetch/render their own content.
 const CLIENT_VIEWS = new Set<View>(['billing', 'lep-explorer', 'public-api', 'pr'])
 
+const siteURL = (import.meta.env.VITE_SITE_URL || 'https://laststate.io').replace(/\/$/, '')
+
 type ToastType = 'success' | 'error' | 'info'
 interface Toast {
   id: string
@@ -89,7 +91,7 @@ function useKeyboardShortcuts(dispatch: (t: Toast) => void) {
       // Ctrl/Cmd + K → Focus search
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()
-        document.querySelector('[data-testid="global-search"]')?.dispatchEvent(new Event('focus', { bubbles: true }))
+        document.querySelector<HTMLInputElement>('[data-testid="global-search"]')?.focus()
       }
 
       // ? → Toggle shortcut help
@@ -172,6 +174,7 @@ function Shell() {
   const [liveAt, setLiveAt] = useState<number>(0)
   const [pollInterval, setPollInterval] = useState(5000)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [showMore, setShowMore] = useState(false)
   const [deployment, setDeployment] = useState('enterprise')
   const [billingEnabled, setBillingEnabled] = useState(true)
   const limit = 25
@@ -407,16 +410,16 @@ function Shell() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <a className="skip-link" href="#main">Skip to content</a>
 
       {/* Toast notifications */}
       <div className="toast-container" aria-live="polite">
         {toasts.map(t => (
           <div key={t.id} className={`toast ${t.type}`}>
-            {t.type === 'success' && <Check size={14} className="text-green-400" />}
-            {t.type === 'error' && <X size={14} className="text-red-400" />}
-            {t.type === 'info' && <Activity size={14} className="text-blue-400" />}
+            {t.type === 'success' && <Check size={14} className="ls-ok" />}
+            {t.type === 'error' && <X size={14} className="ls-fatal" />}
+            {t.type === 'info' && <Activity size={14} className="ls-blue" />}
             {t.message}
           </div>
         ))}
@@ -426,26 +429,70 @@ function Shell() {
       <aside className="sidebar" aria-label="Main">
         <div className="brand">
           <BrandLogo size={28} />
-          <span className="brand-text">Last State <em>Trace</em></span>
+          <span className="brand-text">Trace</span>
+          <Button
+            type="button"
+            className="sidebar-toggle"
+            variant="ghost"
+            size="icon"
+            aria-label="Hide sidebar"
+            aria-controls="primary-navigation"
+            aria-expanded="true"
+            onClick={() => setSidebarCollapsed(true)}
+          >
+            <PanelLeftClose size={17} aria-hidden />
+          </Button>
         </div>
-        <nav>
-          {visibleNav.map(item => (
-            <div key={item.id}>
-              {item.section && <div className="nav-section">{item.section}</div>}
-              <Link
-                to={`/${item.id}`}
-                className={view === item.id && !detailId ? 'nav-link active' : 'nav-link'}
-                aria-current={view === item.id ? 'page' : undefined}
-                onClick={() => setPage(0)}
-              >
-                <NavIcon view={item.id} />
-                <span>{item.label}</span>
-                {view === item.id && !detailId && (
-                  <span style={{ marginLeft: 'auto', width: 6, height: 6, borderRadius: '50%', background: COLORS.purple }} />
-                )}
-              </Link>
-            </div>
+        <nav id="primary-navigation" aria-label="Primary navigation">
+          {visibleNav.filter(i => PRIMARY_NAV_IDS.includes(i.id)).map(item => (
+            <Link
+              key={item.id}
+              to={`/${item.id}`}
+              className={view === item.id && !detailId ? 'nav-link active' : 'nav-link'}
+              aria-current={view === item.id ? 'page' : undefined}
+              onClick={() => setPage(0)}
+            >
+              <NavIcon view={item.id} />
+              <span>{item.label}</span>
+              {view === item.id && !detailId && <span className="nav-active-dot" />}
+            </Link>
           ))}
+          <button
+            type="button"
+            className={`nav-link nav-more-toggle${showMore ? ' open' : ''}`}
+            aria-expanded={showMore}
+            aria-controls="nav-more"
+            onClick={() => setShowMore(v => !v)}
+          >
+            <span>More</span>
+            <span className="nav-caret" aria-hidden>▾</span>
+          </button>
+          {showMore && (
+            <div className="nav-more" id="nav-more" data-testid="nav-more">
+              {Array.from(new Set(visibleNav.filter(i => !PRIMARY_NAV_IDS.includes(i.id)).map(i => i.section || 'Other'))).map(section => (
+                <div key={section}>
+                  <div className="nav-section">{section}</div>
+                  {visibleNav.filter(i => !PRIMARY_NAV_IDS.includes(i.id) && (i.section || 'Other') === section).map(item => (
+                    <Link
+                      key={item.id}
+                      to={`/${item.id}`}
+                      className={view === item.id && !detailId ? 'nav-link active' : 'nav-link'}
+                      aria-current={view === item.id ? 'page' : undefined}
+                      onClick={() => { setPage(0); setShowMore(false) }}
+                    >
+                      <NavIcon view={item.id} />
+                      <span>{item.label}</span>
+                    </Link>
+                  ))}
+                </div>
+              ))}
+              <div className="nav-section">LastState</div>
+              <a className="nav-link" href={siteURL} target="_blank" rel="noreferrer">
+                <ExternalLink size={15} strokeWidth={1.75} aria-hidden />
+                <span>Website ↗</span>
+              </a>
+            </div>
+          )}
         </nav>
         <div className="side-foot">
           <span>{who}</span>
@@ -456,9 +503,23 @@ function Shell() {
       <main id="main">
         <header className="topbar">
           <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {sidebarCollapsed && (
+              <Button
+                type="button"
+                className="sidebar-restore-toggle"
+                variant="ghost"
+                size="icon"
+                aria-label="Show sidebar"
+                aria-controls="primary-navigation"
+                aria-expanded="false"
+                onClick={() => setSidebarCollapsed(false)}
+              >
+                <PanelLeftOpen size={17} aria-hidden />
+              </Button>
+            )}
             <Link to="/overview">Trace</Link>
             <ChevronRight size={14} strokeWidth={1.75} className="bc-sep" aria-hidden />
-            <Link to={`/${view}`} style={{ color: detailId ? 'hsl(0 0% 64%)' : 'hsl(0 0% 96%)' }}>{view}</Link>
+            <Link to={`/${view}`} className={detailId ? '' : 'crumb-current'}>{view}</Link>
             {detailId && (
               <>
                 <ChevronRight size={14} strokeWidth={1.75} className="bc-sep" aria-hidden />
@@ -671,7 +732,7 @@ function Shell() {
             <div className="live-pill" title={liveStatus === 'live' ? 'Real-time stream connected' : 'Auto-refresh enabled (polling fallback)'}>
               <span className="live-dot" aria-hidden />
               {liveStatus === 'live' ? 'Live · stream' : 'Live · poll'} · {new Date(liveAt).toLocaleTimeString()}
-              <Button type="button" variant="ghost" style={{ marginLeft: 8, fontSize: '0.65rem', padding: '0.1rem 0.35rem' }} onClick={() => {
+              <Button type="button" variant="ghost" size="sm" className="live-poll-button" title="Change refresh interval" onClick={() => {
                 setPollInterval(p => {
                   const next = p === 5000 ? 15000 : 5000
                   dispatchToast({ id: generateId(), type: 'info', message: next === 15000 ? 'Polling every 15s' : 'Live refresh enabled' })
@@ -823,21 +884,30 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
   if (view === 'issues') return <IssuesList items={data.items || []} onOpen={onOpen} />
   if (view === 'events') {
     return (
-      <div className="table-wrap" data-testid="events-table">
-        <table>
-          <thead><tr><th>State</th><th>Pipeline</th><th>Event</th><th>Sev</th><th>Received</th></tr></thead>
-          <tbody>
-            {(data.items || []).map((e: any, idx: number) => (
-              <tr key={e.id} className="animate-fade-in-up" style={{ cursor: 'pointer', animationDelay: `${idx * 0.03}s` }} onClick={() => onOpen(e.id)}>
-                <td><Badge variant="outline">{e.state}</Badge></td>
-                <td><span className="tag">{e.pipeline || 'issue'}</span></td>
-                <td className="mono"><Link to={`/events/${e.id}`} onClick={ev => { ev.preventDefault(); onOpen(e.id) }}>{e.event_id}</Link></td>
-                <td><Badge className={`sev-${e.severity}`}>{e.severity}</Badge></td>
-                <td className="meta">{fmtTime(e.received_at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="table-scroll-region">
+        <div
+          className="table-wrap"
+          data-testid="events-table"
+          role="region"
+          aria-label="Events table. Scroll horizontally to view all columns."
+          tabIndex={0}
+        >
+          <table>
+            <thead><tr><th>State</th><th>Pipeline</th><th>Event</th><th>Sev</th><th>Received</th></tr></thead>
+            <tbody>
+              {(data.items || []).map((e: any, idx: number) => (
+                <tr key={e.id} className="animate-fade-in-up" style={{ cursor: 'pointer', animationDelay: `${idx * 0.03}s` }} onClick={() => onOpen(e.id)}>
+                  <td><Badge variant="outline">{e.state}</Badge></td>
+                  <td><span className="tag">{e.pipeline || 'issue'}</span></td>
+                  <td className="mono"><Link to={`/events/${e.id}`} onClick={ev => { ev.preventDefault(); onOpen(e.id) }}>{e.event_id}</Link></td>
+                  <td><Badge className={`sev-${e.severity}`}>{e.severity}</Badge></td>
+                  <td className="meta">{fmtTime(e.received_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="table-scroll-hint">Scroll horizontally to view all columns</p>
       </div>
     )
   }
@@ -849,7 +919,7 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
           <tbody>
             {(data.items || []).map((d: any, idx: number) => (
               <tr key={d.id} className="animate-fade-in-up" style={{ cursor: 'pointer', animationDelay: `${idx * 0.03}s` }} onClick={() => onOpen(d.id)}>
-                <td className="mono">{d.device_id}</td>
+                <td className="mono"><Link to={`/devices/${d.id}`} onClick={event => { event.preventDefault(); event.stopPropagation(); onOpen(d.id) }}>{d.device_id}</Link></td>
                 <td><Badge className={sevClass(d.status)}>{d.status}</Badge></td>
                 <td>{d.product || '—'}</td>
                 <td className="mono">{d.firmware_version || '—'}</td>
@@ -898,8 +968,9 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
   if (['releases', 'artifacts', 'alerts', 'channels', 'relays', 'projects', 'audit', 'hardware'].includes(view)) {
     const items = data.items || []
     return (
-      <div className="table-wrap">
-        <table>
+      <>
+        <div className="table-wrap">
+          <table>
           <thead>
             <tr>
               {view === 'releases' && <><th>Version</th><th>Build</th><th>Commit</th><th>Status</th></>}
@@ -926,10 +997,11 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
         {view === 'channels' && (
-          <div style={{ marginTop: 12 }}>
-            <Button type="button" onClick={async () => {
+          <div className="table-actions">
+            <Button type="button" size="sm" onClick={async () => {
               const kind = prompt('kind: slack|discord|webhook|email', 'slack') || 'slack'
               const url = prompt('webhook_url')
               if (!url) return
@@ -939,8 +1011,8 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
           </div>
         )}
         {view === 'projects' && (
-          <div style={{ marginTop: 12 }}>
-            <Button type="button" onClick={async () => {
+          <div className="table-actions">
+            <Button type="button" size="sm" onClick={async () => {
               const name = prompt('Project name')
               if (!name) return
               await api('/api/projects', { method: 'POST', body: { name, slug: name.toLowerCase().replace(/\s+/g, '-') } })
@@ -948,7 +1020,7 @@ function ViewBody({ view, data, onOpen, go, reload, dispatchToast = () => {} }: 
             }}>New project</Button>
           </div>
         )}
-      </div>
+      </>
     )
   }
   if (view === 'settings') {
@@ -1066,23 +1138,57 @@ cat events-*.ndjson | clickhouse-client --query="INSERT INTO trace_events FORMAT
   return null
 }
 
+function OverviewChartCard({ title, subtitle, children }: {
+  title: string
+  subtitle: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="panel nw-panel trace-chart-card">
+      <div className="trace-section-heading">
+        <div>
+          <h2>{title}</h2>
+          <p>{subtitle}</p>
+        </div>
+      </div>
+      <div className="trace-chart-card-body">{children}</div>
+    </section>
+  )
+}
+
 function Overview({ data, go }: { data: any; go: (v: View, id?: string) => void }) {
+  const [activeTab, setActiveTab] = useState<'summary' | 'issues' | 'events' | 'fleet'>('summary')
   const [range, setRange] = useState<'7d' | '14d' | '24h'>('14d')
-  const hourly = (data.events_hourly || []).map((h: any) => Number(h.count) || 0)
-  let eventsSeries = (data.events_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
-  let fatalSeries = (data.fatal_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
-  let issuesSeries = (data.issues_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
-  if (range === '7d') {
-    eventsSeries = eventsSeries.slice(-7)
-    fatalSeries = fatalSeries.slice(-7)
-    issuesSeries = issuesSeries.slice(-7)
-  }
+  const dailyEvents = (data.events_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
+  const dailyFatal = (data.fatal_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
+  const dailyIssues = (data.issues_trend || []).map((d: any) => ({ x: d.date, y: Number(d.count) || 0 }))
   const hourlySeries = (data.events_hourly || []).map((h: any) => ({
     x: (h.hour || '').slice(11, 16),
     y: Number(h.count) || 0,
   }))
-
-  const sev24 = data.severity_24h || { ok: 0, warn: 0, err: 0 }
+  const eventsSeries = range === '24h'
+    ? hourlySeries
+    : range === '7d' ? dailyEvents.slice(-7) : dailyEvents
+  const fatalSeries = range === '24h'
+    ? []
+    : range === '7d' ? dailyFatal.slice(-7) : dailyFatal
+  const issuesSeries = range === '24h'
+    ? []
+    : range === '7d' ? dailyIssues.slice(-7) : dailyIssues
+  const openCount = Number(data.open_issues) || 0
+  const resolvedCount = Number(data.resolved_issues) || 0
+  const totalIssues = Number(data.issues_total ?? (openCount + resolvedCount)) || 0
+  const eventsToday = Number(data.events_today) || 0
+  const fatalOpen = Number(data.fatal_open) || 0
+  const devices = Number(data.devices) || 0
+  const unhealthyDevices = Number(data.unhealthy_devices) || 0
+  const architectures = (data.by_architecture || []).slice(0, 4)
+  const topIssues = data.top_issues || []
+  const issuesWithDeviceImpact = topIssues.filter((issue: any) => Number(issue.affected_devices) > 0).length
+  const issuesByDeviceImpact = [...topIssues].sort(
+    (a: any, b: any) => (Number(b.affected_devices) || 0) - (Number(a.affected_devices) || 0),
+  )
+  const severity24 = data.severity_24h || { ok: 0, warn: 0, err: 0 }
   const severityBars: StackedBar[] = (data.severity_hourly || []).map((h: any) => ({
     x: (h.hour || '').slice(11, 16),
     segments: [
@@ -1098,294 +1204,313 @@ function Overview({ data, go }: { data: any; go: (v: View, id?: string) => void 
       { key: 'unhandled', y: Number(h.unhandled) || 0 },
     ],
   }))
-  const dualA = eventsSeries
-  const dualB = fatalSeries.length ? fatalSeries : eventsSeries.map((s: { x: string }) => ({ x: s.x, y: 0 }))
-  const openCount = Number(data.open_issues) || 0
-  const resolvedCount = Number(data.resolved_issues) || 0
-  const eventsToday = Number(data.events_today) || 0
+  const tabs = [
+    { id: 'summary', label: 'Summary' },
+    { id: 'issues', label: 'Issues', count: openCount },
+    { id: 'events', label: 'Events' },
+    { id: 'fleet', label: 'Fleet' },
+  ] as const
 
-  const perm = getNotificationPermission()
-  const notifOn = isNotificationsEnabled()
-  const soundOn = isSoundEnabled()
-  const alertsCount = getAlertHistory().length
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const currentIndex = tabs.findIndex(tab => tab.id === activeTab)
+    const nextIndex = event.key === 'ArrowRight' || event.key === 'ArrowDown'
+      ? (currentIndex + 1) % tabs.length
+      : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+        ? (currentIndex - 1 + tabs.length) % tabs.length
+        : event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? tabs.length - 1
+            : -1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextTab = tabs[nextIndex]
+    setActiveTab(nextTab.id)
+    document.getElementById(`trace-tab-${nextTab.id}`)?.focus()
+  }
 
   return (
-    <div data-testid="overview" className="nw-dashboard">
-      <header className="nw-hero">
-        <div>
-          <h1 className="nw-hero-title">System health</h1>
-          <p className="meta">{data.project?.name || 'Project'} · <span className="mono">{data.project?.slug}</span></p>
+    <div data-testid="overview" className="nw-dashboard trace-overview">
+      <header className="trace-overview-head">
+        <div className="trace-project-heading">
+          <div className="trace-project-kicker">
+            <span className="trace-project-mark" aria-hidden />
+            {data.project?.slug || 'Project'}
+          </div>
+          <h1>Overview</h1>
+          <p>{data.project?.name || 'Project'} <span aria-hidden>·</span> Crash and device activity</p>
         </div>
-        <div className="nw-hero-meta">
+        <div className="trace-overview-actions">
           <div className="range-toggle" role="group" aria-label="Time range">
             {(['24h', '7d', '14d'] as const).map(r => (
               <button key={r} type="button" className={range === r ? 'active' : ''} onClick={() => setRange(r)}>{r}</button>
             ))}
           </div>
-          <Button type="button" variant="secondary" size="sm" onClick={() => downloadText('events-trend.csv', seriesToCSV(eventsSeries, 'events'))}>Export CSV</Button>
-          <span className="tag">{fmtCompact(data.events_total ?? 0)} events</span>
-          <span className="tag">{fmtCompact(data.issues_total ?? 0)} issues</span>
+          <Button className="trace-overview-export" type="button" variant="secondary" size="sm" onClick={() => downloadText('events-trend.csv', seriesToCSV(eventsSeries, 'events'))}>Export CSV</Button>
         </div>
       </header>
 
-      {/* Live Alert Monitoring Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.65rem 1rem', background: 'rgba(255,255,255,0.02)', border: '1px solid hsl(0 0% 12%)', borderRadius: '0.5rem', marginBottom: '1.25rem', fontSize: '0.8rem', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <span className="live-dot" aria-hidden />
-          <strong>Real-Time Monitoring:</strong>
-          <span className={`notif-status-badge ${perm}`} style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem' }}>
-            {notifOn ? 'Notifications Active' : 'Notifications Inactive'}
-          </span>
-          <span className="meta" style={{ fontSize: '0.75rem' }}>
-            {soundOn ? 'Sound On' : 'Muted'} · {alertsCount} incidents logged
-          </span>
+      <section className="trace-stat-strip" aria-label="Project health summary">
+        <div className="trace-stat">
+          <span>Unresolved issues</span>
+          <strong>{fmtCompact(openCount)}</strong>
+          <small>Across this project</small>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Button
+        <div className="trace-stat">
+          <span>Events · 24h</span>
+          <strong data-testid="metric-events-24h">{fmtCompact(eventsToday)}</strong>
+          <small>Received by Trace</small>
+        </div>
+        <div className="trace-stat">
+          <span>Total issues</span>
+          <strong data-testid="metric-total-issues">{fmtCompact(totalIssues)}</strong>
+          <small>Across all statuses</small>
+        </div>
+        <div className="trace-stat trace-stat-fatal">
+          <span>Fatal issues</span>
+          <strong>{fmtCompact(fatalOpen)}</strong>
+          <small>Need immediate attention</small>
+        </div>
+      </section>
+
+      <div className="trace-overview-tabs" role="tablist" aria-label="Project data" onKeyDown={handleTabKeyDown}>
+        {tabs.map(tab => (
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
-            style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
-            onClick={() => {
-              sendTestNotification()
-            }}
+            key={tab.id}
+            id={`trace-tab-${tab.id}`}
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls="trace-active-panel"
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            className={activeTab === tab.id ? 'active' : ''}
+            onClick={() => setActiveTab(tab.id)}
           >
-            <Bell size={13} style={{ marginRight: 4 }} /> Test Notification
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
-            onClick={() => go('settings')}
-          >
-            <Settings size={13} style={{ marginRight: 4 }} /> Configure
-          </Button>
-        </div>
+            {tab.label}
+            {'count' in tab && <span className="trace-tab-count">{fmtCompact(tab.count)}</span>}
+          </button>
+        ))}
       </div>
 
-      <div className="nw-twin">
-        <div className="panel nw-panel nw-metric-card">
-          <div className="nw-metric-head">
+      <section
+        className="trace-overview-panel"
+        id="trace-active-panel"
+        role="tabpanel"
+        aria-labelledby={`trace-tab-${activeTab}`}
+        tabIndex={0}
+      >
+      {activeTab === 'summary' && <div className="trace-overview-grid">
+        <section className="panel nw-panel trace-issues-panel" aria-labelledby="trace-issues-heading">
+          <div className="trace-section-heading">
             <div>
-              <div className="nw-metric-label">Events</div>
-              <div className="nw-metric-big">{fmtCompact(eventsToday)}</div>
+              <h2 id="trace-issues-heading">Issues</h2>
+              <p>{openCount} unresolved · {fatalOpen} fatal · latest activity</p>
             </div>
-            <div className="nw-metric-stats">
-              <div className="nw-stat">
-                <span className="dot" style={{ background: COLORS.nwOk }} />
-                <span className="meta">ok</span>
-                <strong>{fmtCompact(Number(sev24.ok) || 0)}</strong>
+            <Link to="/issues" className="trace-section-link">All issues <ChevronRight size={14} aria-hidden /></Link>
+          </div>
+          {topIssues.length ? (
+            <div className="trace-issue-list">
+              <div className="trace-issue-columns" aria-hidden>
+                <span>Issue</span><span>Devices</span><span>Events</span><span>Last seen</span>
               </div>
-              <div className="nw-stat">
-                <span className="dot" style={{ background: COLORS.nwWarn }} />
-                <span className="meta">warn</span>
-                <strong>{fmtCompact(Number(sev24.warn) || 0)}</strong>
-              </div>
-              <div className="nw-stat">
-                <span className="dot" style={{ background: COLORS.nwErr }} />
-                <span className="meta">err</span>
-                <strong style={{ color: COLORS.nwErr }}>{fmtCompact(Number(sev24.err) || 0)}</strong>
-              </div>
+              {topIssues.map((issue: any) => {
+                const severity = issue.severity || 'error'
+                const status = issue.status || 'open'
+                return (
+                  <button
+                    type="button"
+                    key={issue.id}
+                    className={`trace-issue-row trace-issue-${severity}`}
+                    data-testid="overview-issue-row"
+                    aria-label={`${issue.title}, ${issue.affected_devices || 0} devices, ${issue.event_count || 0} events`}
+                    onClick={() => go('issues', issue.id)}
+                  >
+                    <span className="trace-issue-main">
+                      <span className="trace-issue-title">{issue.title}</span>
+                      <span className="trace-issue-meta">
+                        <span className="mono">{issueCode(issue.id)}</span>
+                        <Badge className={`sev-${severity}`}>{severity}</Badge>
+                        <Badge className={sevClass(status)}>{status}</Badge>
+                      </span>
+                    </span>
+                    <span className="trace-issue-count">{fmtCompact(Number(issue.affected_devices) || 0)}<small>devices</small></span>
+                    <span className="trace-issue-count">{fmtCompact(Number(issue.event_count) || 0)}<small>events</small></span>
+                    <span className="trace-issue-last-seen">{fmtTime(issue.last_seen)}</span>
+                  </button>
+                )
+              })}
             </div>
-          </div>
-          <div className="nw-chart-slot animate-chart-grow">
-            <StackedBarChart
-              bars={severityBars}
-              colors={{ ok: COLORS.nwOk, warn: COLORS.nwWarn, err: COLORS.nwErr }}
-              height={168}
-            />
-          </div>
-        </div>
-
-        <div className="panel nw-panel nw-metric-card">
-          <div className="nw-metric-head">
-            <div>
-              <div className="nw-metric-label">Fatal trend</div>
-              <div className="nw-metric-big" style={{ fontSize: '1.4rem' }}>
-                {fmtCompact(Number(data.fatal_open) || 0)}
-                <span className="meta" style={{ fontSize: '.8rem', fontWeight: 500 }}> open fatal</span>
-              </div>
+          ) : (
+            <div className="trace-empty-state">
+              <strong>No issues yet</strong>
+              <span>Connect Relay and send a crash report to see device issues here.</span>
             </div>
-            <div className="nw-metric-stats">
-              <div className="nw-stat">
-                <span className="dot" style={{ background: COLORS.nwAvg }} />
-                <span className="meta">all</span>
-                <strong>{fmtCompact(eventsToday)}</strong>
-              </div>
-              <div className="nw-stat">
-                <span className="dot" style={{ background: COLORS.nwMax }} />
-                <span className="meta">fatal</span>
-                <strong style={{ color: COLORS.nwMax }}>{fmtCompact((fatalSeries as { y: number }[]).reduce((s, p) => s + p.y, 0))}</strong>
-              </div>
-            </div>
-          </div>
-          <div className="nw-chart-slot animate-chart-grow">
-            <DualLineChart
-              a={dualA}
-              b={dualB}
-              labelA="All events"
-              labelB="Fatal"
-              height={168}
-              colorA={COLORS.nwAvg}
-              colorB={COLORS.nwMax}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="nw-exc-row">
-        <div className="panel nw-panel nw-metric-card nw-exc-hero">
-          <div className="nw-metric-head">
-            <div>
-              <div className="nw-metric-label">Exceptions</div>
-              <div className="nw-exc-headline">
-                <strong>{openCount}</strong> exceptions open
-                {eventsToday > 0 ? ` · ${fmtCompact(eventsToday)} events in 24h` : ''}
-              </div>
-              <p className="meta" style={{ margin: '0.2rem 0 0' }}>
-                Impacted <strong style={{ color: 'hsl(0 0% 96%)', fontWeight: 600 }}>{data.devices ?? 0}</strong> devices
-                · {resolvedCount} handled · {openCount} unhandled
-                {data.fatal_open ? ` · ${data.fatal_open} fatal` : ''}
-              </p>
-            </div>
-            <Link className="btn secondary" to="/issues">View</Link>
-          </div>
-          <div className="nw-chart-slot tall animate-chart-grow">
-            <StackedBarChart
-              bars={exceptionBars.length ? exceptionBars : severityBars}
-              colors={exceptionBars.length
-                ? { handled: COLORS.nwHandled, unhandled: COLORS.nwUnhandled }
-                : { ok: COLORS.nwOk, warn: COLORS.nwWarn, err: COLORS.nwErr }}
-              height={180}
-            />
-          </div>
-          <div className="nw-legend nw-legend-footer">
-            <span><i style={{ background: COLORS.nwHandled }} />{resolvedCount} handled</span>
-            <span><i style={{ background: COLORS.nwUnhandled }} />{openCount} unhandled</span>
-          </div>
-        </div>
-
-        <div className="nw-mini-stack">
-          <div className="panel nw-panel nw-metric-card nw-mini">
-            <div className="nw-metric-label">Devices</div>
-            <div className="nw-metric-big sm">{data.devices ?? 0}</div>
-            <div className="nw-chart-slot mini">
-              <MiniBarSpark values={hourly.length ? hourly : [2, 4, 3, 6, 4, 5, 3, 7, 4, 5]} />
-            </div>
-            <div className="delta">{data.unhealthy_devices ?? 0} unhealthy</div>
-          </div>
-          <div className="panel nw-panel nw-metric-card nw-mini">
-            <div className="nw-metric-label">New issues</div>
-            <div className="nw-metric-big sm">
-              {fmtCompact((issuesSeries as { y: number }[]).reduce((s, p) => s + p.y, 0))}
-            </div>
-            <div className="nw-chart-slot mini">
-              <Sparkline
-                data={(issuesSeries as { y: number }[]).map(s => s.y).length
-                  ? (issuesSeries as { y: number }[]).map(s => s.y)
-                  : [1, 2, 1, 3, 2, 4, 2]}
-                color={COLORS.nwMax}
-              />
-            </div>
-            <div className="delta">First-seen · 14 days</div>
-          </div>
-          <div className="panel nw-panel nw-metric-card nw-mini">
-            <div className="nw-metric-label">Regressions</div>
-            <div className="nw-metric-big sm">{data.regressions ?? 0}</div>
-            <div className="nw-chart-slot mini">
-              <Sparkline data={hourly.length ? hourly.map((v: number, i: number) => (i % 3 === 0 ? v : 0)) : [0, 1, 0, 2, 0, 1]} color={COLORS.pink} />
-            </div>
-            <div className="delta">Reopened after resolve</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid-2">
-        <div className="panel nw-panel nw-chart-panel">
-          <div className="panel-head">
-            <div>
-              <h2>Event volume</h2>
-              <p className="meta" style={{ margin: 0 }}>All events vs fatal · {range}</p>
-            </div>
-          </div>
-          <div className="nw-chart-slot animate-chart-grow">
-            <DualAreaChart a={eventsSeries} b={fatalSeries} labelA="All events" labelB="Fatal" height={200} />
-          </div>
-        </div>
-        <div className="panel nw-panel nw-chart-panel">
-          <div className="panel-head">
-            <div>
-              <h2>Ingest · last 24h</h2>
-              <p className="meta" style={{ margin: 0 }}>Hourly density</p>
-            </div>
-          </div>
-          <div className="nw-chart-slot animate-chart-grow">
-            <AreaChart series={hourlySeries} color={COLORS.cyan} fillId="hourFill" height={200} showDots />
-          </div>
-        </div>
-      </div>
-
-      <div className="grid-3">
-        <div className="panel nw-panel">
-          <div className="panel-head"><h2>Severity</h2></div>
-          <Donut items={data.by_severity || []} nameKey="severity" valueKey="count" />
-        </div>
-        <div className="panel nw-panel">
-          <div className="panel-head"><h2>Architecture</h2></div>
-          <HBarList items={data.by_architecture || []} nameKey="name" valueKey="count" />
-        </div>
-        <div className="panel nw-panel">
-          <div className="panel-head"><h2>Pipelines</h2></div>
-          <HBarList items={data.by_pipeline || []} nameKey="pipeline" valueKey="count" />
-        </div>
-      </div>
-
-      {/* Exception feed */}
-      <div className="panel nw-panel">
-        <div className="panel-head">
-          <div>
-            <h2>Exceptions</h2>
-            <p className="meta" style={{ margin: 0 }}>
-              {openCount} open · impacting devices across releases
-            </p>
-          </div>
-          <Link className="btn secondary" to="/issues">View all</Link>
-        </div>
-        <div className="nw-exception-list">
-          {(data.top_issues || []).map((i: any, idx: number) => (
-            <button type="button" key={i.id} className="nw-exception animate-fade-in-up" style={{ animationDelay: `${idx * 0.05}s` }} onClick={() => go('issues', i.id)}>
-              <div className="nw-exception-id mono">{issueCode(i.id)}</div>
-              <div className="nw-exception-body">
-                <div className="nw-exception-type">
-                  <Badge className={`sev-${i.severity || 'error'}`}>{(i.severity || 'error').toUpperCase()}</Badge>
-                  <Badge className={sevClass(i.status)}>{i.status}</Badge>
-                </div>
-                <div className="nw-exception-title">{i.title}</div>
-                <div className="meta">{fmtTime(i.last_seen)} · {i.event_count} events · {i.affected_devices} devices</div>
-              </div>
-              <div className="nw-exception-spark">
-                <Sparkline data={[1, 2, 1, Number(i.event_count) || 1, 2, 3, Number(i.event_count) || 1]} color={i.severity === 'fatal' ? COLORS.red : COLORS.purple} />
-              </div>
-            </button>
-          ))}
-          {!(data.top_issues || []).length && (
-            <div className="empty">No exceptions yet — point Relay at Trace and send a crash LEP</div>
           )}
-        </div>
-      </div>
+        </section>
 
-      <div className="panel nw-panel nw-chart-panel">
-        <div className="panel-head">
-          <div>
-            <h2>New issues</h2>
-            <p className="meta" style={{ margin: 0 }}>First-seen count · 14 days</p>
+        <aside className="trace-overview-aside">
+          <section className="panel nw-panel trace-activity-panel" aria-labelledby="trace-activity-heading">
+            <div className="trace-section-heading">
+              <div>
+                <h2 id="trace-activity-heading">Event activity</h2>
+                <p>{range === '24h' ? 'Severity by hour · last 24h' : `Events vs fatal · ${range}`}</p>
+              </div>
+            </div>
+            <div className="trace-activity-summary">
+              <div><strong>{fmtCompact(eventsToday)}</strong><span>events in 24h</span></div>
+              <div className="trace-fatal-summary"><strong>{fmtCompact(fatalOpen)}</strong><span>open fatal</span></div>
+            </div>
+            <div className="trace-activity-chart">
+              {range === '24h'
+                ? <StackedBarChart
+                  bars={severityBars}
+                  colors={{ ok: COLORS.nwOk, warn: COLORS.nwWarn, err: COLORS.nwErr }}
+                  height={168}
+                />
+                : <DualLineChart
+                  a={eventsSeries}
+                  b={fatalSeries}
+                  labelA="Events"
+                  labelB="Fatal"
+                  height={168}
+                  colorA={COLORS.nwAvg}
+                  colorB={COLORS.nwMax}
+                />}
+            </div>
+          </section>
+
+          <section className="panel nw-panel trace-fleet-panel" aria-labelledby="trace-fleet-heading">
+            <div className="trace-section-heading">
+              <div>
+                <h2 id="trace-fleet-heading">Device fleet</h2>
+                <p>Hardware context for this project</p>
+              </div>
+              <Link to="/fleet-health" className="trace-section-link">Fleet health <ChevronRight size={14} aria-hidden /></Link>
+            </div>
+            <div className="trace-fleet-summary">
+              <div><strong>{fmtCompact(devices)}</strong><span>tracked devices</span></div>
+              <div className={unhealthyDevices > 0 ? 'is-unhealthy' : 'is-healthy'}>
+                <strong>{fmtCompact(unhealthyDevices)}</strong><span>unhealthy</span>
+              </div>
+            </div>
+            <div className="trace-hardware-mix">
+              <span className="trace-mini-heading">Event volume by architecture</span>
+              {architectures.length
+                ? <HBarList items={architectures} nameKey="name" valueKey="count" />
+                : <span className="trace-hardware-empty">No architecture data reported</span>}
+            </div>
+          </section>
+        </aside>
+      </div>}
+
+      {activeTab === 'issues' && (
+        <div className="trace-analytics-grid">
+          <div className="trace-analytics-stats">
+            <div><span>Resolved issues</span><strong>{fmtCompact(resolvedCount)}</strong></div>
+            <div><span>Regressions</span><strong>{fmtCompact(Number(data.regressions) || 0)}</strong></div>
+            <div><span>Unhandled</span><strong>{fmtCompact(openCount)}</strong></div>
+          </div>
+          <OverviewChartCard
+            title="New issues"
+            subtitle={range === '24h' ? 'Daily first-seen issues · 14d context; no hourly series available' : `First seen per day · ${range}`}
+          >
+            <AreaChart
+              series={range === '24h' ? dailyIssues : issuesSeries}
+              color={COLORS.pink}
+              fillId="issuesByDay"
+              height={190}
+              yLabel="New issues per day"
+            />
+          </OverviewChartCard>
+          <OverviewChartCard title="Handled vs unhandled" subtitle="Issue events · last 24h">
+            <StackedBarChart
+              bars={exceptionBars}
+              colors={{ handled: COLORS.nwHandled, unhandled: COLORS.nwUnhandled }}
+              height={190}
+            />
+            <div className="trace-chart-legend">
+              <span><i style={{ background: COLORS.nwHandled }} />Handled</span>
+              <span><i style={{ background: COLORS.nwUnhandled }} />Unhandled</span>
+            </div>
+          </OverviewChartCard>
+          <OverviewChartCard title="Severity distribution" subtitle="Events received in the last 7d">
+            <Donut items={data.by_severity || []} nameKey="severity" valueKey="count" />
+          </OverviewChartCard>
+          <OverviewChartCard title="Issue status" subtitle="Current issue groups">
+            <HBarList items={data.by_status || []} nameKey="status" valueKey="count" />
+          </OverviewChartCard>
+        </div>
+      )}
+
+      {activeTab === 'events' && (
+        <div className="trace-event-view">
+          <div className="trace-event-stats" aria-label="Event totals">
+            <div><span>All-time events</span><strong>{fmtCompact(Number(data.events_total) || 0)}</strong></div>
+            <div><span>Events · 24h</span><strong>{fmtCompact(eventsToday)}</strong></div>
+            <div><span>OK · 24h</span><strong>{fmtCompact(Number(severity24.ok) || 0)}</strong></div>
+            <div><span>Warning · 24h</span><strong>{fmtCompact(Number(severity24.warn) || 0)}</strong></div>
+            <div><span>Error / fatal · 24h</span><strong>{fmtCompact(Number(severity24.err) || 0)}</strong></div>
+          </div>
+          <div className="trace-analytics-grid">
+            <OverviewChartCard
+              title={range === '24h' ? 'Events by hour' : 'Event volume'}
+              subtitle={range === '24h' ? 'Hourly volume · last 24h' : `All events vs fatal · ${range}`}
+            >
+              {range === '24h'
+                ? <AreaChart series={hourlySeries} color={COLORS.cyan} fillId="eventsByHour" height={190} yLabel="Events received per hour" />
+                : <DualAreaChart a={eventsSeries} b={fatalSeries} labelA="All events" labelB="Fatal" height={190} />}
+            </OverviewChartCard>
+            <OverviewChartCard title="Severity by hour" subtitle="OK, warning, and error / fatal · last 24h">
+              <StackedBarChart
+                bars={severityBars}
+                colors={{ ok: COLORS.nwOk, warn: COLORS.nwWarn, err: COLORS.nwErr }}
+                height={190}
+              />
+              <div className="trace-chart-legend">
+                <span><i style={{ background: COLORS.nwOk }} />OK</span>
+                <span><i style={{ background: COLORS.nwWarn }} />Warning</span>
+                <span><i style={{ background: COLORS.nwErr }} />Error / fatal</span>
+              </div>
+            </OverviewChartCard>
+            {range !== '24h' && (
+              <OverviewChartCard title="Ingest · last 24h" subtitle="Hourly event density">
+                <AreaChart series={hourlySeries} color={COLORS.cyan} fillId="ingestByHour" height={190} showDots yLabel="Events ingested per hour" />
+              </OverviewChartCard>
+            )}
+            <OverviewChartCard title="Pipeline volume" subtitle="Events grouped by pipeline">
+              <HBarList items={data.by_pipeline || []} nameKey="pipeline" valueKey="count" />
+            </OverviewChartCard>
           </div>
         </div>
-        <div className="nw-chart-slot animate-chart-grow">
-          <AreaChart series={issuesSeries} color={COLORS.pink} fillId="issFill" height={160} />
+      )}
+
+      {activeTab === 'fleet' && (
+        <div className="trace-fleet-view">
+          <div className="trace-event-stats" aria-label="Device fleet totals">
+            <div><span>Tracked devices</span><strong>{fmtCompact(devices)}</strong></div>
+            <div><span>Unhealthy devices</span><strong className={unhealthyDevices > 0 ? 'trace-value-warn' : 'trace-value-ok'}>{fmtCompact(unhealthyDevices)}</strong></div>
+            <div><span>Issues with device impact</span><strong>{fmtCompact(issuesWithDeviceImpact)}</strong></div>
+          </div>
+          <div className="trace-analytics-grid">
+            <OverviewChartCard title="Events by architecture" subtitle="Events with reported device architecture · last 14d">
+              <HBarList items={data.by_architecture || []} nameKey="name" valueKey="count" />
+            </OverviewChartCard>
+            <OverviewChartCard title="Issues by device impact" subtitle="Highest affected-device counts among recent issues">
+              {issuesByDeviceImpact.length
+                ? <div className="trace-impact-list">
+                  {issuesByDeviceImpact.map((issue: any) => (
+                    <button type="button" key={issue.id} onClick={() => go('issues', issue.id)}>
+                      <span>{issue.title}<small className="mono">{issueCode(issue.id)}</small></span>
+                      <strong>{fmtCompact(Number(issue.affected_devices) || 0)}<small>devices</small></strong>
+                    </button>
+                  ))}
+                </div>
+                : <div className="trace-empty-state"><strong>No device impact data</strong><span>Issue reports with device IDs will appear here.</span></div>}
+            </OverviewChartCard>
+          </div>
         </div>
-      </div>
+      )}
+      </section>
     </div>
   )
 }

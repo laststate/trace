@@ -23,11 +23,18 @@ new transports, extra queue backends) was moved to
 **Postgres only**; Redis/NATS/Cloudflare adapters are kept in code but are not
 supported paths.
 
+A gated strategy for expanding toward Sentry/Datadog-style workflows while
+preserving Trace's embedded-systems focus is in
+[`docs/COMPETITIVE-PARITY-ROADMAP.md`](docs/COMPETITIVE-PARITY-ROADMAP.md).
+It does not override this feature freeze or create a release commitment.
+
 ## Near-term (next 3 months)
 
 - [ ] **First Trace on real hardware** — board evidence + 90s video (the hero asset).
 - [ ] **Symbolication quality** — file:line in the official slim container
-  (binutils present; in-process DWARF is the P1 follow-up).
+  (a build-time image smoke check now verifies source locations; real
+  hardware/toolchain qualification remains open; in-process DWARF is a later,
+  demand-gated follow-up).
 - [ ] **Support surface** — publish what is supported and the SLA per tier.
 - [ ] **Design partners** — 3–5 fleets with a real, non-simulated workload.
 

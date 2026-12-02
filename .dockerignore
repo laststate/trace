@@ -1,0 +1,15 @@
+.git
+.git/**
+**/.git
+**/.git/**
+**/node_modules
+**/dist
+**/.cache
+**/coverage
+**/playwright-report
+**/test-results
+**/*.log
+**/.env
+**/.env.*
+data/
+backups/

@@ -25,22 +25,31 @@ func Overview() map[string]any {
 	eventsHourly := make([]map[string]any, 24)
 	severityHourly := make([]map[string]any, 24)
 	exceptionHourly := make([]map[string]any, 24)
+	hourlyCounts := [...]int{10, 10, 11, 12, 14, 16, 20, 24, 27, 30, 32, 34, 36, 38, 37, 35, 33, 31, 30, 29, 28, 27, 25, 21}
+	var eventsToday, ok24, warn24, err24 int
 	for i := 0; i < 24; i++ {
 		h := n.Add(-time.Duration(23-i) * time.Hour)
 		ts := h.Format(time.RFC3339)
-		count := baseInt(30, 120)
+		count := hourlyCounts[i]
+		ok := count * 80 / 100
+		warn := count * 12 / 100
+		err := count - ok - warn
 		eventsHourly[i] = map[string]any{"hour": ts, "count": count}
 		severityHourly[i] = map[string]any{
 			"hour": ts,
-			"ok":   baseInt(count*80/100, count*90/100),
-			"warn": baseInt(count*5/100, count*12/100),
-			"err":  baseInt(count*3/100, count*7/100),
+			"ok":   ok,
+			"warn": warn,
+			"err":  err,
 		}
 		exceptionHourly[i] = map[string]any{
 			"hour":      ts,
 			"handled":   baseInt(count*60/100, count*75/100),
 			"unhandled": baseInt(count*5/100, count*12/100),
 		}
+		eventsToday += count
+		ok24 += ok
+		warn24 += warn
+		err24 += err
 	}
 
 	// Generate trend data for 14 days
@@ -57,24 +66,42 @@ func Overview() map[string]any {
 		issuesTrend[i] = map[string]any{"date": d, "count": it}
 	}
 
+	var eventsLast7d, eventsLast14d int
+	for i, day := range eventsTrend {
+		count := day["count"].(int)
+		eventsLast14d += count
+		if i >= len(eventsTrend)-7 {
+			eventsLast7d += count
+		}
+	}
+	ok7d := eventsLast7d * 76 / 100
+	warn7d := eventsLast7d * 15 / 100
+	err7d := eventsLast7d * 6 / 100
 	bySeverity := []map[string]any{
-		{"severity": "ok", "count": 4521},
-		{"severity": "warn", "count": 892},
-		{"severity": "err", "count": 312},
-		{"severity": "fatal", "count": 47},
+		{"severity": "ok", "count": ok7d},
+		{"severity": "warn", "count": warn7d},
+		{"severity": "err", "count": err7d},
+		{"severity": "fatal", "count": eventsLast7d - ok7d - warn7d - err7d},
 	}
+	x86Events := eventsLast14d * 56 / 100
+	armEvents := eventsLast14d * 33 / 100
+	riscvEvents := eventsLast14d * 7 / 100
 	byArch := []map[string]any{
-		{"name": "x86_64", "count": 3201},
-		{"name": "arm64", "count": 1892},
-		{"name": "riscv64", "count": 420},
-		{"name": "mipsel", "count": 180},
+		{"name": "x86_64", "count": x86Events},
+		{"name": "arm64", "count": armEvents},
+		{"name": "riscv64", "count": riscvEvents},
+		{"name": "mipsel", "count": eventsLast14d - x86Events - armEvents - riscvEvents},
 	}
+	issueEvents := eventsLast7d * 42 / 100
+	healthEvents := eventsLast7d * 28 / 100
+	logEvents := eventsLast7d * 18 / 100
+	metricEvents := eventsLast7d * 8 / 100
 	byPipeline := []map[string]any{
-		{"pipeline": "issue", "count": 2847},
-		{"pipeline": "health", "count": 1930},
-		{"pipeline": "log", "count": 1240},
-		{"pipeline": "metric", "count": 620},
-		{"pipeline": "boot", "count": 210},
+		{"pipeline": "issue", "count": issueEvents},
+		{"pipeline": "health", "count": healthEvents},
+		{"pipeline": "log", "count": logEvents},
+		{"pipeline": "metric", "count": metricEvents},
+		{"pipeline": "boot", "count": eventsLast7d - issueEvents - healthEvents - logEvents - metricEvents},
 	}
 
 	// Top issues
@@ -124,7 +151,7 @@ func Overview() map[string]any {
 		"open_issues":       18,
 		"resolved_issues":   342,
 		"events_total":      7409,
-		"events_today":      612,
+		"events_today":      eventsToday,
 		"fatal_open":        7,
 		"devices":           156,
 		"unhealthy_devices": 12,
@@ -133,12 +160,13 @@ func Overview() map[string]any {
 		"events_trend":      eventsTrend,
 		"fatal_trend":       fatalTrend,
 		"issues_trend":      issuesTrend,
-		"severity_24h":      map[string]any{"ok": 4521, "warn": 892, "err": 312},
+		"severity_24h":      map[string]any{"ok": ok24, "warn": warn24, "err": err24},
 		"severity_hourly":   severityHourly,
 		"exception_hourly":  exceptionHourly,
 		"by_severity":       bySeverity,
 		"by_architecture":   byArch,
 		"by_pipeline":       byPipeline,
+		"by_status":         []map[string]any{{"status": "open", "count": 18}, {"status": "resolved", "count": 342}},
 		"top_issues":        topIssues,
 	}
 }
