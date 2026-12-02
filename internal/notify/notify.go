@@ -41,6 +41,10 @@ func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[s
 		return sendDiscord(ctx, url, config, payload)
 	case "telegram":
 		return sendTelegram(ctx, config, payload)
+	case "ntfy":
+		return sendNtfy(ctx, config, payload)
+	case "pushover":
+		return sendPushover(ctx, config, payload)
 	case "email":
 		return sendEmail(ctx, config, payload)
 	case "github", "gitlab":
