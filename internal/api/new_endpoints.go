@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"math/rand"
 	"net/http"
 	"os"
 	"strings"
@@ -11,6 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/laststate/trace/internal/analysis"
+	"github.com/laststate/trace/internal/decode"
+	"github.com/laststate/trace/internal/pr"
 	"github.com/laststate/trace/internal/store"
 )
 
@@ -739,32 +741,109 @@ func (s *Server) apiPRCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IssueID string `json:"issue_id"`
 		Repo    string `json:"repo"`
-		Branch  string `json:"branch"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid_body", "invalid JSON", false)
 		return
 	}
 
-	if body.IssueID == "" {
-		writeErr(w, 400, "bad_request", "issue_id required", false)
+	issueID, err := uuid.Parse(body.IssueID)
+	if err != nil {
+		writeErr(w, 400, "bad_request", "valid issue_id required", false)
+		return
+	}
+	if body.Repo != "" && body.Repo != githubRepo {
+		writeErr(w, 400, "bad_request", "repo must match the configured GitHub repository", false)
+		return
+	}
+	project, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "not_found", "project not found", false)
+		return
+	}
+	issue, err := s.Store.GetIssueForWorker(r.Context(), project.ID, issueID)
+	if err != nil {
+		writeErr(w, 404, "not_found", "issue not found", false)
+		return
+	}
+	suspectRows, err := s.Store.SuspectCommits(r.Context(), project.ID, issueID, 20)
+	if err != nil {
+		writeErr(w, 500, "store_error", "failed to load suspect commits", false)
+		return
+	}
+	suspects := make([]pr.SuspectCommit, 0, len(suspectRows))
+	for _, row := range suspectRows {
+		suspect := pr.SuspectCommit{}
+		suspect.SHA, _ = row["sha"].(string)
+		suspect.Message, _ = row["message"].(string)
+		suspect.Author, _ = row["author"].(string)
+		suspect.Release, _ = row["release"].(string)
+		suspects = append(suspects, suspect)
+	}
+	var stackTrace []string
+	events, err := s.Store.ListEventsByIssueInProject(r.Context(), project.ID, issueID, 1)
+	if err != nil {
+		writeErr(w, 500, "store_error", "failed to load issue event", false)
+		return
+	}
+	if len(events) > 0 {
+		var decoded decode.Decoded
+		if err := json.Unmarshal(events[0].Decoded, &decoded); err != nil {
+			writeErr(w, 500, "store_error", "failed to decode issue event", false)
+			return
+		}
+		if decoded.PC != 0 {
+			stackTrace = append(stackTrace, fmt.Sprintf("PC: 0x%08x", decoded.PC))
+		}
+		var frames []analysis.Frame
+		if err := json.Unmarshal(events[0].Frames, &frames); err != nil {
+			writeErr(w, 500, "store_error", "failed to decode issue frames", false)
+			return
+		}
+		for _, frame := range frames {
+			where := frame.Function
+			if frame.File != "" {
+				where += fmt.Sprintf(" (%s:%d)", frame.File, frame.Line)
+			}
+			if where == "" {
+				where = fmt.Sprintf("0x%x", frame.Address)
+			}
+			stackTrace = append(stackTrace, where)
+		}
+	}
+	manager := pr.NewManager(pr.Config{
+		GitHubToken: githubToken, GitHubRepo: githubRepo,
+		DefaultBranch: s.Cfg.GitHubBranch, Enabled: true,
+	}, s.Log)
+	result, err := manager.CreatePRForCrash(r.Context(), issueID.String(), issue.Title, suspects, stackTrace)
+	if err != nil {
+		writeErr(w, 502, "provider_error", "failed to create pull request", false)
+		return
+	}
+	record, err := s.Store.CreatePRRecordForRepo(r.Context(), project.ID, issueID, result.PRURL, result.PRNumber, result.BranchName, githubRepo, "open")
+	if err != nil {
+		s.Log.Error("persist created pull request", "project", project.ID, "issue", issueID, "err", err)
+		writeErr(w, 500, "store_error", "pull request was created but could not be linked in Trace", false)
 		return
 	}
 
-	writeJSON(w, 201, map[string]any{
-		"id":       "PR-" + randomHex(8),
-		"issue_id": body.IssueID,
-		"repo":     body.Repo,
-		"branch":   "fix/crash-" + body.IssueID,
-		"status":   "created",
-		"html_url": "https://github.com/" + body.Repo + "/pull/123",
-	})
+	writeJSON(w, 201, record)
 }
 
 // apiPRList handles GET /api/prs
 func (s *Server) apiPRList(w http.ResponseWriter, r *http.Request) {
+	project, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "not_found", "project not found", false)
+		return
+	}
+	items, err := s.Store.ListPRRecords(r.Context(), project.ID, 100)
+	if err != nil {
+		writeErr(w, 500, "store_error", "failed to list pull requests", false)
+		return
+	}
 	writeJSON(w, 200, map[string]any{
-		"items": []map[string]any{},
+		"items": items,
 	})
 }
 
@@ -774,15 +853,6 @@ func (s *Server) isChaosEnabled() bool {
 		return true
 	}
 	return os.Getenv("CHAOS_ENABLED") == "true"
-}
-
-func randomHex(n int) string {
-	const chars = "0123456789abcdef"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = chars[rand.Intn(len(chars))]
-	}
-	return string(b)
 }
 
 func (s *Server) isPublicAPIEnabled() bool {

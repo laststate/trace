@@ -42,6 +42,7 @@ type Worker struct {
 	Object *objects.Store
 	Lease  time.Duration
 	Log    *slog.Logger
+	Now    func() time.Time
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -51,14 +52,50 @@ func (w *Worker) Run(ctx context.Context) {
 	if w.Lease <= 0 {
 		w.Lease = 30 * time.Second
 	}
+	w.scheduleRecurringJobs(ctx, w.now())
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
+	scheduleTick := time.NewTicker(30 * time.Second)
+	defer scheduleTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			w.tick(ctx)
+		case <-scheduleTick.C:
+			w.scheduleRecurringJobs(ctx, w.now())
+		}
+	}
+}
+
+func (w *Worker) now() time.Time {
+	if w.Now != nil {
+		return w.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (w *Worker) scheduleRecurringJobs(ctx context.Context, at time.Time) {
+	projects, err := w.Store.ListProjectsAll(ctx)
+	if err != nil {
+		w.Log.Error("list projects for recurring jobs", "err", err)
+		return
+	}
+	digestKey := at.UTC().Format("2006-01-02")
+	statusKey := at.UTC().Format("2006-01-02T15:04")
+	digestEnd := time.Date(at.UTC().Year(), at.UTC().Month(), at.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	for _, project := range projects {
+		if err := w.Store.EnqueueScheduledJob(ctx, project.ID, "build_digest", digestKey, map[string]any{
+			"project_id": project.ID.String(), "schedule_key": digestKey,
+			"window_hours": 24, "window_end": digestEnd.Format(time.RFC3339),
+		}); err != nil {
+			w.Log.Error("schedule daily digest", "project", project.ID, "err", err)
+		}
+		if err := w.Store.EnqueueScheduledJob(ctx, project.ID, "status_refresh", statusKey, map[string]any{
+			"project_id": project.ID.String(), "schedule_key": statusKey,
+		}); err != nil {
+			w.Log.Error("schedule status refresh", "project", project.ID, "err", err)
 		}
 	}
 }
@@ -136,6 +173,9 @@ func (w *Worker) tick(ctx context.Context) {
 }
 
 func (w *Worker) fireEscalationLevel(ctx context.Context, projectID, issueID, policyID uuid.UUID, level int, lvl map[string]any, payload map[string]any) {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return
+	}
 	if urls, ok := lvl["webhooks"].([]any); ok {
 		for _, u := range urls {
 			url, _ := u.(string)
@@ -171,12 +211,10 @@ func (w *Worker) handle(ctx context.Context, job queue.Job) error {
 	switch job.Type {
 	case "notify_escalation":
 		var p struct {
-			ProjectID string         `json:"project_id"`
-			IssueID   string         `json:"issue_id"`
-			PolicyID  string         `json:"policy_id"`
-			Level     int            `json:"level"`
-			LevelCfg  map[string]any `json:"level_cfg"`
-			Payload   map[string]any `json:"payload"`
+			ProjectID string `json:"project_id"`
+			IssueID   string `json:"issue_id"`
+			PolicyID  string `json:"policy_id"`
+			Level     int    `json:"level"`
 		}
 		if err := json.Unmarshal(job.Payload, &p); err != nil {
 			return err
@@ -197,7 +235,32 @@ func (w *Worker) handle(ctx context.Context, job queue.Job) error {
 		if err != nil {
 			return fmt.Errorf("notify_escalation: invalid policy_id: %w", err)
 		}
-		w.fireEscalationLevel(ctx, pid, iid, pol, p.Level, p.LevelCfg, p.Payload)
+		issue, err := w.Store.GetIssueForWorker(ctx, pid, iid)
+		if err != nil {
+			return err
+		}
+		if issue.Status == "resolved" || issue.AcknowledgedAt != nil || w.Store.IsIssueSilenced(ctx, pid, iid) {
+			return nil
+		}
+		policy, err := w.Store.GetEscalationPolicy(ctx, pid, pol)
+		if err != nil {
+			return err
+		}
+		if !policy.Enabled {
+			return nil
+		}
+		var levels []map[string]any
+		if err := json.Unmarshal(policy.Levels, &levels); err != nil {
+			return fmt.Errorf("notify_escalation: invalid current policy levels: %w", err)
+		}
+		if p.Level < 0 || p.Level >= len(levels) {
+			return nil
+		}
+		payload, _, err := w.buildIssueNotification(ctx, pid, iid, "escalation", uuid.Nil)
+		if err != nil {
+			return err
+		}
+		w.fireEscalationLevel(ctx, pid, iid, pol, p.Level, levels[p.Level], payload)
 		return nil
 	case "process_event":
 		var p struct {
@@ -224,6 +287,7 @@ func (w *Worker) handle(ctx context.Context, job queue.Job) error {
 		var p struct {
 			ProjectID string `json:"project_id"`
 			IssueID   string `json:"issue_id"`
+			EventID   string `json:"event_id"`
 			Kind      string `json:"kind"`
 			Dedupe    string `json:"dedupe"`
 		}
@@ -247,7 +311,68 @@ func (w *Worker) handle(ctx context.Context, job queue.Job) error {
 			w.Store.LogAlertSkip(ctx, pid, &iid, nil, p.Kind, "dedupe", key)
 			return nil
 		}
-		return w.notifyIssue(ctx, pid, iid, p.Kind)
+		var eventID uuid.UUID
+		if p.EventID != "" {
+			eventID, err = uuid.Parse(p.EventID)
+			if err != nil {
+				return fmt.Errorf("notify_issue: invalid event_id: %w", err)
+			}
+		}
+		return w.notifyIssue(ctx, pid, iid, p.Kind, eventID)
+	case "build_digest":
+		var p struct {
+			ProjectID   string `json:"project_id"`
+			ScheduleKey string `json:"schedule_key"`
+			WindowHours int    `json:"window_hours"`
+			WindowEnd   string `json:"window_end"`
+		}
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return err
+		}
+		pid, err := uuid.Parse(p.ProjectID)
+		if err != nil {
+			return fmt.Errorf("build_digest: invalid project_id: %w", err)
+		}
+		if p.ScheduleKey == "" {
+			return errors.New("build_digest: missing schedule_key")
+		}
+		if p.WindowHours <= 0 || p.WindowHours > 168 {
+			p.WindowHours = 24
+		}
+		windowEnd, err := time.Parse(time.RFC3339, p.WindowEnd)
+		if err != nil {
+			return fmt.Errorf("build_digest: invalid window_end: %w", err)
+		}
+		return w.buildAndDeliverDigest(ctx, pid, p.ScheduleKey, windowEnd, time.Duration(p.WindowHours)*time.Hour)
+	case "status_refresh":
+		var p struct {
+			ProjectID string `json:"project_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return err
+		}
+		pid, err := uuid.Parse(p.ProjectID)
+		if err != nil {
+			return fmt.Errorf("status_refresh: invalid project_id: %w", err)
+		}
+		return w.refreshStatusPage(ctx, pid)
+	case "status_announcement":
+		var p struct {
+			ProjectID string `json:"project_id"`
+			UpdateID  string `json:"update_id"`
+		}
+		if err := json.Unmarshal(job.Payload, &p); err != nil {
+			return err
+		}
+		pid, err := uuid.Parse(p.ProjectID)
+		if err != nil {
+			return fmt.Errorf("status_announcement: invalid project_id: %w", err)
+		}
+		updateID, err := uuid.Parse(p.UpdateID)
+		if err != nil {
+			return fmt.Errorf("status_announcement: invalid update_id: %w", err)
+		}
+		return w.deliverStatusAnnouncement(ctx, pid, updateID)
 	case "reprocess_stale":
 		var p struct {
 			ProjectID string `json:"project_id"`
@@ -480,6 +605,7 @@ func (w *Worker) processIssueEvent(ctx context.Context, ev store.Event, dec deco
 		if err := w.Store.EnqueueJob(ctx, "notify_issue", map[string]string{
 			"project_id": ev.ProjectID.String(),
 			"issue_id":   issueID.String(),
+			"event_id":   ev.ID.String(),
 			"kind":       kind,
 			"dedupe":     dedupe,
 		}); err != nil {
@@ -489,96 +615,157 @@ func (w *Worker) processIssueEvent(ctx context.Context, ev store.Event, dec deco
 	return nil
 }
 
-func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string) error {
+func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string, eventID uuid.UUID) error {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return nil
+	}
+	payload, routeEvent, err := w.buildIssueNotification(ctx, projectID, issueID, kind, eventID)
+	if err != nil {
+		return err
+	}
 	issue, err := w.Store.GetIssueForWorker(ctx, projectID, issueID)
 	if err != nil {
 		return err
+	}
+	if issue.Severity == "fatal" {
+		page, err := w.Store.StatusPageForProject(ctx, projectID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil && page.Enabled {
+			_, _, _, err := w.Store.OpenStatusIncident(
+				ctx, projectID, nil, "issue:"+issue.Fingerprint, "fatal",
+				"Critical crash event detected",
+				"LastState Trace detected a fatal crash signal; investigation is ongoing.",
+			)
+			if err != nil {
+				return fmt.Errorf("publish critical issue to status page: %w", err)
+			}
+		}
 	}
 	kinds := []string{kind}
 	if kind == "new_fatal_issue" {
 		kinds = append(kinds, "new_issue")
 	}
-	payload := map[string]any{
-		"type":       kind,
-		"issue":      issue,
-		"project_id": projectID.String(),
-	}
 
-	// legacy alert_rules webhook path
-	for _, k := range kinds {
-		rules, err := w.Store.RulesForKind(ctx, projectID, k)
-		if err != nil {
-			return err
-		}
-		for _, rule := range rules {
-			channel := rule.Channel
-			if channel == "" {
-				channel = "webhook"
-			}
-			target := rule.TargetURL
-			cfg := map[string]any{}
-			if rule.ChannelID != nil {
-				if ck, _, secret, conf, err := w.Store.GetChannel(ctx, projectID, *rule.ChannelID); err == nil {
-					channel = ck
-					_ = json.Unmarshal(conf, &cfg)
-					if secret != "" {
-						rule.Secret = secret
-					}
-					if u, ok := cfg["webhook_url"].(string); ok && target == "" {
-						target = u
-					}
-				}
-			}
-			if !rule.Enabled {
-				rid := rule.ID
-				w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "disabled", rule.Name)
-				continue
-			}
-			attempts := rule.MaxRetries
-			if attempts <= 0 {
-				attempts = 4
-			}
-			tmpl := strCfg(cfg, "template")
-			last, history := notify.DeliverWithRetry(ctx, channel, target, rule.Secret, cfg, payload, notify.Options{
-				MaxAttempts: attempts,
-				BaseDelay:   time.Second,
-				MaxDelay:    8 * time.Second,
-				Template:    tmpl,
-			})
-			rid := rule.ID
-			if err := w.Store.RecordWebhook(ctx, projectID, &rid, kind, target, last.StatusCode, last.Success, last.Body+last.Error, payload); err != nil {
-				w.Log.Warn("record webhook", "err", err, "rule", rid)
-			}
-			if err := w.Store.RecordNotifyDelivery(ctx, projectID, channel, target, last.Success, last.StatusCode, len(history), last.Error+last.Body); err != nil {
-				w.Log.Warn("record notify delivery", "err", err, "channel", channel)
-			}
-			if last.Success {
-				if err := w.Store.MarkAlertFired(ctx, rule.ID); err != nil {
-					w.Log.Warn("mark alert fired", "err", err, "rule", rid)
-				}
-			} else {
-				w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "error", last.Error+last.Body)
-			}
-		}
-	}
-
-	// also fan-out all enabled notification_channels for the kind via extra config
-	var chErr error
-	if _, chErr = w.Store.ListChannels(ctx, projectID); chErr != nil {
-		w.Log.Warn("list channels failed — skipping channel fan-out", "project", projectID, "err", chErr)
-	}
+	routes, err := w.Store.LoadRoutes(ctx, projectID)
 	if err != nil {
-		w.Log.Warn("list channels failed — skipping channel fan-out", "project", projectID, "err", err)
-	} else {
-		w.notifyChannelsForIssue(ctx, projectID, issueID, kind, payload)
+		return fmt.Errorf("load notification routes: %w", err)
+	}
+	selectedRoutes := make([]notify.Route, 0)
+	routesMatched := false
+	if len(routes) > 0 {
+		routeDefs := make([]notify.Route, 0, len(routes))
+		for _, row := range routes {
+			quietHours := make([]notify.HourWindow, 0, len(row.QuietHours))
+			for _, h := range row.QuietHours {
+				quietHours = append(quietHours, notify.HourWindow{Start: h.Start, End: h.End})
+			}
+			routeDefs = append(routeDefs, notify.Route{
+				ID: row.ID.String(), Name: row.Name,
+				Match: notify.RouteMatch{
+					Severities: row.MatchSeverities, Types: row.MatchTypes,
+					DeviceGroups: row.MatchDeviceGroups, Releases: row.MatchReleases,
+				},
+				Channel: row.Channel, Target: row.Target,
+				Cooldown:        time.Duration(row.CooldownSeconds) * time.Second,
+				QuietHours:      quietHours,
+				EscalateAfter:   time.Duration(row.EscalateAfterSeconds) * time.Second,
+				EscalateChannel: row.EscalateChannel, EscalateTarget: row.EscalateTarget,
+			})
+		}
+		routesMatched = notify.HasMatchingRoute(routeDefs, routeEvent)
+		err = w.Store.UpdateRouteState(ctx, projectID, issueID, func(saved store.RouteStateData) (store.RouteStateData, error) {
+			state := &notify.RouteState{Last: saved.Last, First: saved.First, Acked: saved.Acked}
+			selectedRoutes = notify.ResolveRoutes(routeDefs, routeEvent, state)
+			return store.RouteStateData{Last: state.Last, First: state.First, Acked: state.Acked}, nil
+		})
+		if err != nil {
+			return fmt.Errorf("evaluate notification routes: %w", err)
+		}
+	}
+	for _, route := range selectedRoutes {
+		w.notifyRoute(ctx, projectID, issueID, kind, route, payload)
 	}
 
-	// On-call: annotate payload and page whoever is on shift
-	if oncall, err := w.Store.WhoIsOnCall(ctx, projectID, time.Now().UTC()); err == nil && len(oncall) > 0 {
+	// Legacy alert_rules are the next fallback after configured route rules.
+	legacyConfigured := false
+	if !routesMatched {
+		for _, k := range kinds {
+			rules, err := w.Store.RulesForKind(ctx, projectID, k)
+			if err != nil {
+				return err
+			}
+			legacyConfigured = legacyConfigured || len(rules) > 0
+			for _, rule := range rules {
+				channel := rule.Channel
+				if channel == "" {
+					channel = "webhook"
+				}
+				target := rule.TargetURL
+				cfg := map[string]any{}
+				if rule.ChannelID != nil {
+					if ck, _, secret, conf, err := w.Store.GetChannel(ctx, projectID, *rule.ChannelID); err == nil {
+						channel = ck
+						_ = json.Unmarshal(conf, &cfg)
+						if secret != "" {
+							rule.Secret = secret
+						}
+						if u, ok := cfg["webhook_url"].(string); ok && target == "" {
+							target = u
+						}
+					}
+				}
+				if !rule.Enabled {
+					rid := rule.ID
+					w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "disabled", rule.Name)
+					continue
+				}
+				attempts := rule.MaxRetries
+				if attempts <= 0 {
+					attempts = 4
+				}
+				tmpl := strCfg(cfg, "template")
+				last, history := notify.DeliverWithRetry(ctx, channel, target, rule.Secret, cfg, payload, notify.Options{
+					MaxAttempts: attempts,
+					BaseDelay:   time.Second,
+					MaxDelay:    8 * time.Second,
+					Template:    tmpl,
+				})
+				rid := rule.ID
+				if err := w.Store.RecordWebhook(ctx, projectID, &rid, kind, target, last.StatusCode, last.Success, last.Body+last.Error, payload); err != nil {
+					w.Log.Warn("record webhook", "err", err, "rule", rid)
+				}
+				if err := w.Store.RecordNotifyDelivery(ctx, projectID, channel, target, last.Success, last.StatusCode, len(history), last.Error); err != nil {
+					w.Log.Warn("record notify delivery", "err", err, "channel", channel)
+				}
+				if last.Success {
+					if err := w.Store.MarkAlertFired(ctx, rule.ID); err != nil {
+						w.Log.Warn("mark alert fired", "err", err, "rule", rid)
+					}
+				} else {
+					w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "error", last.Error)
+				}
+			}
+		}
+	}
+
+	if !routesMatched && !legacyConfigured {
+		w.notifyChannelsForIssue(ctx, projectID, issueID, kind, payload, "")
+	}
+
+	// On-call: annotate payload and page whoever is on shift.
+	oncall, oncallErr := w.Store.WhoIsOnCall(ctx, projectID, time.Now().UTC())
+	if oncallErr != nil {
+		w.Log.Warn("resolve on-call recipients", "project", projectID, "err", oncallErr)
+	}
+	if oncallErr == nil && len(oncall) > 0 {
 		payload["oncall"] = oncall
 		// Prefer project email channel config for SMTP
 		var smtpCfg map[string]any
-		if chs, _ := w.Store.ListChannels(ctx, projectID); chs != nil {
+		if chs, err := w.Store.ListChannels(ctx, projectID); err != nil {
+			w.Log.Warn("list channels for on-call notification", "project", projectID, "err", err)
+		} else if chs != nil {
 			for _, ch := range chs {
 				if k, _ := ch["kind"].(string); strings.EqualFold(k, "email") {
 					if id, ok := ch["id"].(uuid.UUID); ok {
@@ -590,6 +777,8 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 							if secret != "" {
 								smtpCfg["password"] = secret
 							}
+						} else {
+							w.Log.Warn("load email channel for on-call notification", "project", projectID, "channel", id, "err", err)
 						}
 					}
 				}
@@ -610,8 +799,11 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 		}
 	}
 
-	// Escalation policies: level 0 immediate webhooks from policy levels JSON
-	if policies, err := w.Store.ListEscalationPolicies(ctx, projectID); err == nil {
+	// Escalation policies: level 0 immediate webhooks from policy levels JSON.
+	policies, policiesErr := w.Store.ListEscalationPolicies(ctx, projectID)
+	if policiesErr != nil {
+		w.Log.Warn("list escalation policies", "project", projectID, "err", policiesErr)
+	} else {
 		for _, pol := range policies {
 			if !pol.Enabled {
 				continue
@@ -649,8 +841,6 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 						"issue_id":   issueID.String(),
 						"policy_id":  pol.ID.String(),
 						"level":      li,
-						"level_cfg":  lvl,
-						"payload":    payload,
 					}
 					if err := w.Store.EnqueueJobDelayed(ctx, "notify_escalation", step, time.Duration(delay)*time.Second); err != nil {
 						w.Log.Warn("enqueue delayed escalation", "err", err, "delay", delay)
@@ -664,11 +854,93 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 	return nil
 }
 
+func (w *Worker) buildIssueNotification(ctx context.Context, projectID, issueID uuid.UUID, kind string, eventID uuid.UUID) (map[string]any, notify.Event, error) {
+	issue, err := w.Store.GetIssueForWorker(ctx, projectID, issueID)
+	if err != nil {
+		return nil, notify.Event{}, err
+	}
+	var event *store.Event
+	if eventID != uuid.Nil {
+		e, err := w.Store.GetEventByID(ctx, eventID)
+		if err != nil {
+			return nil, notify.Event{}, err
+		}
+		if e.ProjectID != projectID || e.IssueID == nil || *e.IssueID != issueID {
+			return nil, notify.Event{}, fmt.Errorf("notification event does not belong to issue")
+		}
+		event = &e
+	} else {
+		events, err := w.Store.ListEventsByIssueInProject(ctx, projectID, issueID, 1)
+		if err != nil {
+			return nil, notify.Event{}, err
+		}
+		if len(events) > 0 {
+			event = &events[0]
+		}
+	}
+
+	evidence := notify.Evidence{}
+	routeEvent := notify.Event{
+		Severity: issue.Severity,
+		Type:     kind,
+		Acked:    issue.AcknowledgedAt != nil,
+		At:       time.Now().UTC(),
+	}
+	if event != nil {
+		evidence.EventID = event.ID.String()
+		evidence.LEPHash = event.RawHash
+		var decoded decode.Decoded
+		if err := json.Unmarshal(event.Decoded, &decoded); err != nil {
+			return nil, notify.Event{}, fmt.Errorf("decode issue event for notification: %w", err)
+		}
+		routeEvent.DeviceGroup = decoded.Identity.Product
+		routeEvent.Release = decoded.Identity.FirmwareVersion
+		if routeEvent.Release == "" {
+			routeEvent.Release = decoded.Identity.BuildID
+		}
+	}
+
+	payload := notify.WithEvidence(map[string]any{
+		"type":       kind,
+		"issue":      issue,
+		"project_id": projectID.String(),
+	}, evidence)
+	if owner, runbookURL, ok := w.Store.MatchRunbook(ctx, projectID, issue.Fingerprint); ok {
+		payload["owner"] = owner
+		payload["runbook_url"] = runbookURL
+	}
+	return payload, routeEvent, nil
+}
+
+func (w *Worker) notifyRoute(ctx context.Context, projectID, issueID uuid.UUID, kind string, route notify.Route, payload map[string]any) {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return
+	}
+	if route.Target != "" {
+		result, history := notify.DeliverWithRetry(ctx, route.Channel, route.Target, "", nil, payload, notify.Options{MaxAttempts: 4, BaseDelay: 500 * time.Millisecond})
+		if err := w.Store.RecordNotifyDelivery(ctx, projectID, route.Channel, route.Target, result.Success, result.StatusCode, len(history), result.Error); err != nil {
+			w.Log.Warn("record route delivery", "err", err, "route", route.Name)
+		}
+		if !result.Success {
+			w.Log.Error("route delivery failed", "route", route.Name, "channel", route.Channel, "err", result.Error)
+		}
+		return
+	}
+	w.notifyChannelsForIssue(ctx, projectID, issueID, kind, payload, route.Channel)
+}
+
 // notifyChannelsForIssue fans out notifications to all enabled notification_channels
 // for the given issue kind. This is separated from notifyIssue to allow error handling
 // at the ListChannels call site.
-func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string, payload map[string]any) {
-	channels, _ := w.Store.ListChannels(ctx, projectID)
+func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string, payload map[string]any, onlyChannel string) {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return
+	}
+	channels, err := w.Store.ListChannels(ctx, projectID)
+	if err != nil {
+		w.Log.Error("list notification channels", "project", projectID, "err", err)
+		return
+	}
 	for _, ch := range channels {
 		if en, _ := ch["enabled"].(bool); !en {
 			continue
@@ -683,21 +955,52 @@ func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID 
 			continue
 		}
 		kindCh, _, secret, conf, err := w.Store.GetChannel(ctx, projectID, id)
+		kindCh = strings.ToLower(kindCh)
 		if err != nil {
 			w.Log.Warn("get channel failed", "channel", id, "err", err)
 			continue
 		}
+		if onlyChannel != "" && kindCh != strings.ToLower(onlyChannel) {
+			continue
+		}
 		var cfg map[string]any
-		_ = json.Unmarshal(conf, &cfg)
+		if err := json.Unmarshal(conf, &cfg); err != nil {
+			w.Log.Warn("decode notification channel config", "project", projectID, "channel", id, "err", err)
+			continue
+		}
+		if cfg == nil {
+			cfg = map[string]any{}
+		}
+		thread, err := w.Store.GetNotifyThread(ctx, projectID, issueID, kindCh)
+		if err != nil {
+			w.Log.Warn("get notify thread", "err", err, "channel", kindCh)
+		}
+		switch kindCh {
+		case "slack":
+			if thread != "" {
+				cfg["thread_ts"] = thread
+			}
+		case "discord":
+			if thread != "" {
+				cfg["message_id"] = thread
+			}
+		}
 		res, hist := notify.DeliverWithRetry(ctx, kindCh, strCfg(cfg, "webhook_url"), secret, cfg, payload, notify.Options{
 			MaxAttempts: 4,
 			BaseDelay:   500 * time.Millisecond,
 			Template:    strCfg(cfg, "template"),
 		})
+		if res.Success {
+			if threadID := notify.ParseThreadID(kindCh, res.Body); threadID != "" {
+				if err := w.Store.SaveNotifyThread(ctx, projectID, issueID, kindCh, threadID); err != nil {
+					w.Log.Warn("save notify thread", "err", err, "channel", kindCh)
+				}
+			}
+		}
 		if err := w.Store.RecordWebhook(ctx, projectID, nil, kind, kindCh, res.StatusCode, res.Success, res.Body+res.Error, payload); err != nil {
 			w.Log.Warn("record webhook (channel)", "err", err, "channel", kindCh)
 		}
-		if err := w.Store.RecordNotifyDelivery(ctx, projectID, kindCh, strCfg(cfg, "webhook_url"), res.Success, res.StatusCode, len(hist), res.Error+res.Body); err != nil {
+		if err := w.Store.RecordNotifyDelivery(ctx, projectID, kindCh, strCfg(cfg, "webhook_url"), res.Success, res.StatusCode, len(hist), res.Error); err != nil {
 			w.Log.Warn("record notify delivery (channel)", "err", err, "channel", kindCh)
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,11 +56,19 @@ func DeliverWithRetry(ctx context.Context, kind, target, secret string, config m
 		}
 	}
 
+	return deliverWithRetryFn(ctx, opts, rendered, func(ctx context.Context) Result {
+		return Deliver(ctx, kind, target, secret, config, payload)
+	})
+}
+
+// deliverWithRetryFn is the retry loop with the sender injected, so 429 and
+// Retry-After behavior can be tested without a real network.
+func deliverWithRetryFn(ctx context.Context, opts Options, rendered string, fn func(context.Context) Result) (Result, []Delivery) {
 	var history []Delivery
 	var last Result
 	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
 		start := time.Now()
-		last = Deliver(ctx, kind, target, secret, config, payload)
+		last = fn(ctx)
 		d := Delivery{
 			Result:   last,
 			Attempt:  attempt,
@@ -67,8 +77,8 @@ func DeliverWithRetry(ctx context.Context, kind, target, secret string, config m
 			Final:    attempt == opts.MaxAttempts || last.Success || !retryable(last),
 			Template: opts.Template,
 		}
-		if len(rendered) > 200 {
-			d.Rendered = rendered[:200] + "…"
+		if len([]rune(rendered)) > 200 {
+			d.Rendered = truncate(rendered, 200) + "…"
 		} else {
 			d.Rendered = rendered
 		}
@@ -80,6 +90,9 @@ func DeliverWithRetry(ctx context.Context, kind, target, secret string, config m
 			break
 		}
 		delay := backoff(opts.BaseDelay, opts.MaxDelay, attempt)
+		if last.StatusCode == 429 && last.RetryAfter > delay {
+			delay = last.RetryAfter
+		}
 		select {
 		case <-ctx.Done():
 			last.Error = ctx.Err().Error()
@@ -115,6 +128,24 @@ func backoff(base, max time.Duration, attempt int) time.Duration {
 	return d
 }
 
+// parseRetryAfter accepts both delta-seconds and HTTP-date forms. Invalid or
+// missing values mean "no hint" so the caller falls back to exponential backoff.
+func parseRetryAfter(h http.Header) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if when, err := http.ParseTime(v); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 // RenderTemplate fills {{key}} placeholders from payload map.
 func RenderTemplate(tmpl string, payload any) string {
 	if tmpl == "" {
@@ -131,6 +162,25 @@ func RenderTemplate(tmpl string, payload any) string {
 
 func defaultTemplate() string {
 	return "[{{severity}}] {{title}}\n{{summary}}\n{{url}}"
+}
+
+func issueMap(v any) map[string]any {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		return t
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return nil
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			return nil
+		}
+		return m
+	}
 }
 
 func flattenPayload(payload any) map[string]string {
@@ -152,7 +202,15 @@ func flattenPayload(payload any) map[string]string {
 	if s, ok := m["summary"].(string); ok {
 		out["summary"] = s
 	}
-	if issue, ok := m["issue"].(map[string]any); ok {
+	if s, ok := m["owner"].(string); ok && s != "" {
+		out["owner"] = s
+	}
+	if s, ok := m["runbook_url"].(string); ok && s != "" {
+		out["runbook_url"] = s
+	}
+	// `issue` may arrive as map[string]any (JSON round-trip) or as a struct
+	// like store.Issue; normalize both so title/severity/id/summary are read.
+	if issue := issueMap(m["issue"]); issue != nil {
 		if t, ok := issue["title"].(string); ok {
 			out["title"] = t
 		}
@@ -168,10 +226,7 @@ func flattenPayload(payload any) map[string]string {
 	}
 	if out["summary"] == "" {
 		b, _ := json.Marshal(m)
-		if len(b) > 400 {
-			b = b[:400]
-		}
-		out["summary"] = string(b)
+		out["summary"] = truncate(string(b), 400)
 	}
 	return out
 }

@@ -86,6 +86,7 @@ const NAV_ICONS: Record<View, LucideIcon> = {
   'memorial-wall': Flame,
   'public-api': ExternalLink,
   anomaly: Radar,
+  deliveries: ClipboardList,
 }
 
 export function NavIcon({ view, size = 16 }: { view: View; size?: number }) {

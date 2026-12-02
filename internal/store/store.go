@@ -97,6 +97,7 @@ type Issue struct {
 	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
 	RegressionCount int        `json:"regression_count"`
 	AssigneeUserID  *uuid.UUID `json:"assignee_user_id,omitempty"`
+	AcknowledgedAt  *time.Time `json:"acknowledged_at,omitempty"`
 	IsRegression    bool       `json:"is_regression,omitempty"`
 	IsNew           bool       `json:"is_new,omitempty"`
 }
@@ -571,14 +572,14 @@ func (s *Store) GetIssue(ctx context.Context, id uuid.UUID) (Issue, error) {
 func (s *Store) GetIssueInProject(ctx context.Context, projectID, id uuid.UUID) (Issue, error) {
 	var i Issue
 	q := `
-SELECT id,project_id,fingerprint,title,status,severity,event_count,affected_devices,first_seen,last_seen,probable_cause,resolved_at,COALESCE(regression_count,0),assignee_user_id
+SELECT id,project_id,fingerprint,title,status,severity,event_count,affected_devices,first_seen,last_seen,probable_cause,resolved_at,COALESCE(regression_count,0),assignee_user_id,acknowledged_at
 FROM issues WHERE id=$1`
 	args := []any{id}
 	if projectID != uuid.Nil {
 		q += ` AND project_id=$2`
 		args = append(args, projectID)
 	}
-	err := s.Pool.QueryRow(ctx, q, args...).Scan(&i.ID, &i.ProjectID, &i.Fingerprint, &i.Title, &i.Status, &i.Severity, &i.EventCount, &i.AffectedDevices, &i.FirstSeen, &i.LastSeen, &i.ProbableCause, &i.ResolvedAt, &i.RegressionCount, &i.AssigneeUserID)
+	err := s.Pool.QueryRow(ctx, q, args...).Scan(&i.ID, &i.ProjectID, &i.Fingerprint, &i.Title, &i.Status, &i.Severity, &i.EventCount, &i.AffectedDevices, &i.FirstSeen, &i.LastSeen, &i.ProbableCause, &i.ResolvedAt, &i.RegressionCount, &i.AssigneeUserID, &i.AcknowledgedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Issue{}, ErrNotFound
 	}
@@ -1233,14 +1234,15 @@ RETURNING id,project_id,issue_id,markdown,status,generated_at`,
 // --- PR Records ---
 
 type PRRecord struct {
-	ID         uuid.UUID `json:"id"`
-	ProjectID  uuid.UUID `json:"project_id"`
-	IssueID    uuid.UUID `json:"issue_id"`
-	PRURL      string    `json:"pr_url"`
-	PRNumber   int       `json:"pr_number"`
-	BranchName string    `json:"branch_name"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         uuid.UUID   `json:"id"`
+	ProjectID  uuid.UUID   `json:"project_id"`
+	IssueID    uuid.UUID   `json:"issue_id"`
+	PRURL      string      `json:"pr_url"`
+	PRNumber   int         `json:"pr_number"`
+	BranchName string      `json:"branch_name"`
+	Status     string      `json:"status"`
+	CreatedAt  time.Time   `json:"created_at"`
+	ReleaseIDs []uuid.UUID `json:"release_ids"`
 }
 
 // ListPRRecords returns PR records for a project, ordered by created_at descending.
@@ -1263,7 +1265,17 @@ FROM pr_records WHERE project_id=$1 ORDER BY created_at DESC LIMIT $2`, projectI
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.Pool.QueryRow(ctx, `
+SELECT COALESCE(array_agg(release_id ORDER BY release_id), '{}')
+FROM pr_release_links WHERE project_id=$1 AND pr_record_id=$2`, projectID, out[i].ID).Scan(&out[i].ReleaseIDs); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // CreatePRRecord inserts a PR record linking a PR to an issue.
@@ -1276,6 +1288,51 @@ RETURNING id,project_id,issue_id,pr_url,pr_number,branch_name,status,created_at`
 		projectID, issueID, prURL, prNumber, branchName, status).
 		Scan(&p.ID, &p.ProjectID, &p.IssueID, &p.PRURL, &p.PRNumber, &p.BranchName, &p.Status, &p.CreatedAt)
 	return p, err
+}
+
+// CreatePRRecordForRepo stores a provider-created PR and links it to releases
+// observed on events for the same issue in one transaction.
+func (s *Store) CreatePRRecordForRepo(ctx context.Context, projectID, issueID uuid.UUID, prURL string, prNumber int, branchName, githubRepo, status string) (PRRecord, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return PRRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var p PRRecord
+	err = tx.QueryRow(ctx, `
+INSERT INTO pr_records(project_id,issue_id,pr_url,pr_number,branch_name,github_repo,status)
+VALUES($1,$2,$3,$4,$5,$6,$7)
+RETURNING id,project_id,issue_id,pr_url,pr_number,branch_name,status,created_at`,
+		projectID, issueID, prURL, prNumber, branchName, githubRepo, status).
+		Scan(&p.ID, &p.ProjectID, &p.IssueID, &p.PRURL, &p.PRNumber, &p.BranchName, &p.Status, &p.CreatedAt)
+	if err != nil {
+		return PRRecord{}, err
+	}
+	rows, err := tx.Query(ctx, `
+INSERT INTO pr_release_links(project_id,pr_record_id,release_id)
+SELECT DISTINCT $1,$2,release_id FROM events
+WHERE project_id=$1 AND issue_id=$3 AND release_id IS NOT NULL
+ON CONFLICT(pr_record_id,release_id) DO NOTHING
+RETURNING release_id`, projectID, p.ID, issueID)
+	if err != nil {
+		return PRRecord{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var releaseID uuid.UUID
+		if err := rows.Scan(&releaseID); err != nil {
+			return PRRecord{}, err
+		}
+		p.ReleaseIDs = append(p.ReleaseIDs, releaseID)
+	}
+	if err := rows.Err(); err != nil {
+		return PRRecord{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PRRecord{}, err
+	}
+	return p, nil
 }
 
 // --- Memorial Devices ---

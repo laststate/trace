@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -429,13 +431,67 @@ func (s *Store) RecordNotifyDelivery(ctx context.Context, projectID uuid.UUID, k
 	if attempts <= 0 {
 		attempts = 1
 	}
-	if len(errBody) > 2000 {
-		errBody = errBody[:2000]
+	if len([]rune(errBody)) > 2000 {
+		errBody = string([]rune(errBody)[:2000])
 	}
 	_, err := s.Pool.Exec(ctx, `
 INSERT INTO notify_deliveries(project_id,channel_kind,target,success,status_code,attempts,error,body_preview)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, kind, target, success, status, attempts, errBody, errBody)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, kind, sanitizeDeliveryTarget(target), success, status, attempts, errBody, errBody)
 	return err
+}
+
+// sanitizeDeliveryTarget never persists webhook secrets. A URL keeps only
+// scheme + host; userinfo, path, query and fragment (where tokens live) go.
+func sanitizeDeliveryTarget(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	// Non-URL targets (chat ids, channel ids) are not secrets; keep short form.
+	if len(raw) > 200 {
+		raw = raw[:200]
+	}
+	return raw
+}
+
+// NotifyDelivery is one recorded delivery attempt, newest first.
+type NotifyDelivery struct {
+	ID         uuid.UUID `json:"id"`
+	Channel    string    `json:"channel"`
+	Target     string    `json:"target"`
+	Success    bool      `json:"success"`
+	StatusCode int       `json:"status_code"`
+	Attempts   int       `json:"attempts"`
+	Error      string    `json:"error,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// ListNotifyDeliveries returns the delivery log for a project.
+func (s *Store) ListNotifyDeliveries(ctx context.Context, projectID uuid.UUID, limit int) ([]NotifyDelivery, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.Pool.Query(ctx, `
+SELECT id, channel_kind, target, success, status_code, attempts, error, created_at
+FROM notify_deliveries WHERE project_id=$1 ORDER BY created_at DESC LIMIT $2`, projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]NotifyDelivery, 0)
+	for rows.Next() {
+		var d NotifyDelivery
+		if err := rows.Scan(&d.ID, &d.Channel, &d.Target, &d.Success, &d.StatusCode, &d.Attempts, &d.Error, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
 }
 
 // HasScope checks org-level granular scope grant (role_scopes). Falls back to true if table empty/missing.
@@ -660,6 +716,223 @@ FROM events WHERE device_id=$1 ORDER BY received_at DESC LIMIT $2`, deviceID, li
 	return scanEvents(rows)
 }
 
+// SaveNotifyThread records the chat thread used for an incident.
+func (s *Store) SaveNotifyThread(ctx context.Context, projectID, issueID uuid.UUID, channel, threadID string) error {
+	if threadID == "" {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `
+INSERT INTO notify_threads(project_id, issue_id, channel, thread_id)
+VALUES($1,$2,$3,$4)
+ON CONFLICT (project_id, issue_id, channel)
+DO UPDATE SET thread_id=EXCLUDED.thread_id, updated_at=now()`, projectID, issueID, channel, threadID)
+	return err
+}
+
+// GetNotifyThread returns the thread id for an incident, or "" when none was
+// recorded yet (the first notification creates it).
+func (s *Store) GetNotifyThread(ctx context.Context, projectID, issueID uuid.UUID, channel string) (string, error) {
+	var id string
+	err := s.Pool.QueryRow(ctx, `
+SELECT thread_id FROM notify_threads WHERE project_id=$1 AND issue_id=$2 AND channel=$3`, projectID, issueID, channel).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// RefreshPublicStatusPage re-computes the public crash stats materialized
+// view. Best-effort: a public status page must not fail incident handling.
+// IsIssueSilenced reports whether notifications for an issue are currently
+// suppressed via a chat silence action.
+func (s *Store) IsIssueSilenced(ctx context.Context, projectID, issueID uuid.UUID) bool {
+	var until *time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT silenced_until FROM issues WHERE id=$1 AND project_id=$2`, issueID, projectID).Scan(&until)
+	if err != nil || until == nil {
+		return false
+	}
+	return until.After(time.Now())
+}
+
+func (s *Store) RefreshPublicStatusPage(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `REFRESH MATERIALIZED VIEW CONCURRENTLY public_crash_stats`)
+	return err
+}
+
+func runbookMatches(pattern, fp string) bool {
+	if pattern == "*" || pattern == fp {
+		return true
+	}
+	if strings.HasSuffix(pattern, "*") {
+		return strings.HasPrefix(fp, strings.TrimSuffix(pattern, "*"))
+	}
+	return false
+}
+
+// SetRunbook registers ownership + runbook for a fingerprint (or glob).
+func (s *Store) SetRunbook(ctx context.Context, projectID uuid.UUID, pattern, owner, runbookURL string) error {
+	_, err := s.Pool.Exec(ctx, `
+INSERT INTO fingerprint_runbooks(project_id, fingerprint, owner, runbook_url)
+VALUES($1,$2,$3,$4)
+ON CONFLICT (project_id, fingerprint) DO UPDATE SET owner=EXCLUDED.owner, runbook_url=EXCLUDED.runbook_url`,
+		projectID, pattern, owner, runbookURL)
+	return err
+}
+
+// MatchRunbook returns owner + runbook for a fingerprint. Most specific
+// pattern wins; empty strings when nothing matches.
+func (s *Store) MatchRunbook(ctx context.Context, projectID uuid.UUID, fp string) (owner, runbookURL string, ok bool) {
+	rows, err := s.Pool.Query(ctx, `SELECT fingerprint, owner, runbook_url FROM fingerprint_runbooks WHERE project_id=$1`, projectID)
+	if err != nil {
+		return "", "", false
+	}
+	defer rows.Close()
+	bestLen := -1
+	for rows.Next() {
+		var pattern, o, r string
+		if err := rows.Scan(&pattern, &o, &r); err != nil {
+			continue
+		}
+		if runbookMatches(pattern, fp) && len(pattern) > bestLen {
+			bestLen = len(pattern)
+			owner, runbookURL, ok = o, r, true
+		}
+	}
+	return owner, runbookURL, ok
+}
+
+func chatFingerprint(title string) string {
+	sum := sha1.Sum([]byte("chatops\x00" + strings.ToLower(strings.TrimSpace(title))))
+	return fmt.Sprintf("chatops-%x", sum)
+}
+
+// CreateManualIssue opens an issue from a chat action. Fingerprint is derived
+// from the title so repeated triggers merge onto the same issue.
+func (s *Store) CreateManualIssue(ctx context.Context, projectID uuid.UUID, title, severity, probableCause string) (Issue, error) {
+	if severity == "" {
+		severity = "warning"
+	}
+	var i Issue
+	err := s.Pool.QueryRow(ctx, `
+INSERT INTO issues(project_id,fingerprint,title,status,severity,event_count,affected_devices,probable_cause)
+VALUES($1,$2,$3,'open',$4,0,0,$5)
+ON CONFLICT (project_id, fingerprint) DO UPDATE SET last_seen=now()
+RETURNING id,project_id,fingerprint,title,status,severity,event_count,affected_devices,first_seen,last_seen,probable_cause,resolved_at,COALESCE(regression_count,0)`,
+		projectID, chatFingerprint(title), title, severity, probableCause,
+	).Scan(&i.ID, &i.ProjectID, &i.Fingerprint, &i.Title, &i.Status, &i.Severity, &i.EventCount, &i.AffectedDevices, &i.FirstSeen, &i.LastSeen, &i.ProbableCause, &i.ResolvedAt, &i.RegressionCount)
+	return i, err
+}
+
+// MapChatUser links a chat identity to a Trace user.
+func (s *Store) MapChatUser(ctx context.Context, projectID uuid.UUID, chat, chatUserID string, userID uuid.UUID) error {
+	_, err := s.Pool.Exec(ctx, `
+INSERT INTO chat_user_map(project_id, chat, chat_user_id, user_id)
+VALUES($1,$2,$3,$4)
+ON CONFLICT (project_id, chat, chat_user_id) DO UPDATE SET user_id=EXCLUDED.user_id`,
+		projectID, chat, chatUserID, userID)
+	return err
+}
+
+// ResolveChatUser returns the Trace user for a chat identity, if mapped.
+func (s *Store) ResolveChatUser(ctx context.Context, projectID uuid.UUID, chat, chatUserID string) (uuid.UUID, bool) {
+	var id uuid.UUID
+	err := s.Pool.QueryRow(ctx, `
+SELECT user_id FROM chat_user_map WHERE project_id=$1 AND chat=$2 AND chat_user_id=$3`, projectID, chat, chatUserID).Scan(&id)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// LoadRoutes returns enabled routing rules for a project (notify.Route shape).
+func (s *Store) LoadRoutes(ctx context.Context, projectID uuid.UUID) ([]RouteRow, error) {
+	rows, err := s.Pool.Query(ctx, `
+SELECT id, name, match_severities, match_types, match_device_groups, match_releases,
+       channel, target, cooldown_seconds, quiet_hours, escalate_after_seconds, escalate_channel, escalate_target
+FROM notification_routes WHERE project_id=$1 AND enabled ORDER BY created_at`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RouteRow
+	for rows.Next() {
+		var r RouteRow
+		var quietHours []byte
+		if err := rows.Scan(&r.ID, &r.Name, &r.MatchSeverities, &r.MatchTypes, &r.MatchDeviceGroups, &r.MatchReleases,
+			&r.Channel, &r.Target, &r.CooldownSeconds, &quietHours, &r.EscalateAfterSeconds, &r.EscalateChannel, &r.EscalateTarget); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(quietHours, &r.QuietHours); err != nil {
+			return nil, fmt.Errorf("decode quiet hours for route %q: %w", r.Name, err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RouteRow mirrors notify.Route without importing notify into store.
+type RouteRow struct {
+	ID                   uuid.UUID
+	Name                 string
+	MatchSeverities      []string
+	MatchTypes           []string
+	MatchDeviceGroups    []string
+	MatchReleases        []string
+	Channel              string
+	Target               string
+	CooldownSeconds      int
+	QuietHours           []RouteHourWindow
+	EscalateAfterSeconds int
+	EscalateChannel      string
+	EscalateTarget       string
+}
+
+type RouteHourWindow struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+// AcknowledgeIssue records that a human took ownership of an incident in chat.
+func (s *Store) AcknowledgeIssue(ctx context.Context, projectID, id uuid.UUID, userID *uuid.UUID) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET acknowledged_at=now(), acknowledged_by=COALESCE($3, acknowledged_by)
+WHERE id=$1 AND project_id=$2`, id, projectID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SilenceIssueByFingerprint silences the issue matching a fingerprint. Used by
+// slash commands, which identify incidents by fingerprint rather than id.
+func (s *Store) SilenceIssueByFingerprint(ctx context.Context, projectID uuid.UUID, fingerprint string, until time.Time) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET silenced_until=$3 WHERE project_id=$1 AND fingerprint=$2`, projectID, fingerprint, until)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SilenceIssue suppresses notifications for an issue until the given time.
+func (s *Store) SilenceIssue(ctx context.Context, projectID, id uuid.UUID, until time.Time) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET silenced_until=$3 WHERE id=$1 AND project_id=$2`, id, projectID, until)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) UpdateIssueStatus(ctx context.Context, projectID, id uuid.UUID, status string) (Issue, error) {
 	var i Issue
 	resolved := status == "resolved"
@@ -674,6 +947,11 @@ RETURNING id,project_id,fingerprint,title,status,severity,event_count,affected_d
 	}
 	if err == nil {
 		_, _ = s.Pool.Exec(ctx, `INSERT INTO issue_activity(issue_id,project_id,action,body) VALUES($1,$2,'status',$3)`, id, projectID, status)
+		if resolved {
+			if err := s.ResolveStatusIncidentByFingerprint(ctx, projectID, "issue:"+i.Fingerprint, "The associated Trace issue was resolved."); err != nil {
+				return i, err
+			}
+		}
 	}
 	return i, err
 }

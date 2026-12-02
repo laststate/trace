@@ -1,4 +1,4 @@
-// Package notify delivers multi-channel alerts (webhook, slack, discord, email stub, github stub).
+// Package notify delivers multi-channel alerts.
 package notify
 
 import (
@@ -21,7 +21,13 @@ type Result struct {
 	Body       string
 	Success    bool
 	Error      string
+	RetryAfter time.Duration `json:"-"`
 }
+
+// httpClient is the single hardened client used by every HTTP channel. It is a
+// variable so tests can substitute a transport; production always uses the
+// SSRF-safe client from internal/webhook.
+var httpClient = webhook.NewClient()
 
 func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[string]any, payload any) Result {
 	switch strings.ToLower(kind) {
@@ -29,10 +35,16 @@ func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[s
 		return sendWebhook(ctx, targetOrURL, secret, payload)
 	case "slack":
 		url := str(config, "webhook_url", targetOrURL)
-		return sendSlack(ctx, url, payload)
+		return sendSlack(ctx, url, config, payload)
 	case "discord":
 		url := str(config, "webhook_url", targetOrURL)
-		return sendDiscord(ctx, url, payload)
+		return sendDiscord(ctx, url, config, payload)
+	case "telegram":
+		return sendTelegram(ctx, config, payload)
+	case "ntfy":
+		return sendNtfy(ctx, config, payload)
+	case "pushover":
+		return sendPushover(ctx, config, payload)
 	case "email":
 		return sendEmail(ctx, config, payload)
 	case "github", "gitlab":
@@ -52,7 +64,34 @@ func sendWebhook(ctx context.Context, url, secret string, payload any) Result {
 	return Result{Channel: "webhook", StatusCode: d.StatusCode, Body: d.Body, Success: d.Success}
 }
 
-func sendSlack(ctx context.Context, url string, payload any) Result {
+func slackBody(text string, flat map[string]string, threadTS string) []byte {
+	issueID := flat["issue_id"]
+	blocks := []map[string]any{
+		{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncate(flat["title"], 140)}},
+		{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": truncate(flat["summary"], 2000)}},
+		{"type": "context", "elements": []map[string]string{
+			{"type": "mrkdwn", "text": "*severity* " + flat["severity"]},
+		}},
+	}
+	if issueID != "" {
+		// Buttons must carry the issue id back to /api/chatops/slack or the
+		// action can't resolve which incident it applies to.
+		blocks = append(blocks, map[string]any{"type": "actions", "elements": []map[string]any{
+			{"type": "button", "action_id": "ack", "text": map[string]string{"type": "plain_text", "text": "Acknowledge"}, "value": issueID},
+			{"type": "button", "action_id": "silence", "text": map[string]string{"type": "plain_text", "text": "Silence 2h"}, "value": issueID + "|2h"},
+			{"type": "button", "action_id": "resolve", "text": map[string]string{"type": "plain_text", "text": "Resolve"}, "value": issueID},
+		}})
+	}
+	body := map[string]any{"text": text, "blocks": blocks}
+	if threadTS != "" {
+		// Without this the reply lands in the channel, not the incident thread.
+		body["thread_ts"] = threadTS
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+func sendSlack(ctx context.Context, url string, config map[string]any, payload any) Result {
 	if err := webhook.ValidateURL(url); err != nil {
 		return Result{Channel: "slack", Error: err.Error()}
 	}
@@ -64,22 +103,56 @@ func sendSlack(ctx context.Context, url string, payload any) Result {
 			text = t
 		}
 	}
-	// Block kit-ish attachment for richer mobile push
-	flat := flattenPayload(payload)
-	body, _ := json.Marshal(map[string]any{
-		"text": text,
-		"blocks": []map[string]any{
-			{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncate(flat["title"], 140)}},
-			{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": truncate(flat["summary"], 2000)}},
-			{"type": "context", "elements": []map[string]string{
-				{"type": "mrkdwn", "text": "*severity* " + flat["severity"]},
-			}},
-		},
-	})
-	return postJSON(ctx, "slack", url, body)
+	r := postJSON(ctx, "slack", url, slackBody(text, flattenPayload(payload), str(config, "thread_ts", "")))
+	// Slack returns HTTP 200 with ok:false on logical errors.
+	if r.Success && !slackOK(r.Body) {
+		r.Success = false
+		if r.Error == "" {
+			r.Error = "slack returned ok:false"
+		}
+	}
+	return r
 }
 
-func sendDiscord(ctx context.Context, url string, payload any) Result {
+func slackOK(body string) bool {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		return true // not a Slack API response; don't falsely fail
+	}
+	if ok, present := m["ok"].(bool); present {
+		return ok
+	}
+	return true
+}
+
+func discordBody(content string, flat map[string]string, messageID string) []byte {
+	body := map[string]any{
+		"content": content,
+		"embeds": []map[string]any{{
+			"title":       truncate(flat["title"], 200),
+			"description": truncate(flat["summary"], 1500),
+			"color":       0xE74C3C,
+			"url":         flat["url"],
+		}},
+	}
+	if messageID != "" {
+		body["message_reference"] = map[string]string{"message_id": messageID}
+	}
+	if id := flat["issue_id"]; id != "" {
+		body["components"] = []map[string]any{{
+			"type": 1,
+			"components": []map[string]any{
+				{"type": 2, "style": 2, "label": "Acknowledge", "custom_id": "ack:" + id},
+				{"type": 2, "style": 2, "label": "Silence 2h", "custom_id": "silence:" + id + ":2h"},
+				{"type": 2, "style": 4, "label": "Resolve", "custom_id": "resolve:" + id},
+			},
+		}}
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+func sendDiscord(ctx context.Context, url string, config map[string]any, payload any) Result {
 	if err := webhook.ValidateURL(url); err != nil {
 		return Result{Channel: "discord", Error: err.Error()}
 	}
@@ -89,20 +162,10 @@ func sendDiscord(ctx context.Context, url string, payload any) Result {
 			content = t
 		}
 	}
-	if len(content) > 1900 {
-		content = content[:1900]
+	if len([]rune(content)) > 1900 {
+		content = truncate(content, 1900)
 	}
-	flat := flattenPayload(payload)
-	body, _ := json.Marshal(map[string]any{
-		"content": content,
-		"embeds": []map[string]any{{
-			"title":       truncate(flat["title"], 200),
-			"description": truncate(flat["summary"], 1500),
-			"color":       0xE74C3C,
-			"url":         flat["url"],
-		}},
-	})
-	return postJSON(ctx, "discord", url, body)
+	return postJSON(ctx, "discord", url, discordBody(content, flattenPayload(payload), str(config, "message_id", "")))
 }
 
 func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
@@ -117,7 +180,7 @@ func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
 	flat := flattenPayload(payload)
 	subj := str(config, "subject", "[Trace] "+flat["title"])
 	body := RenderTemplate(str(config, "template", "Severity: {{severity}}\n\n{{title}}\n\n{{summary}}\n\n{{url}}"), payload)
-	msg := []byte("To: " + to + "\r\nSubject: " + subj + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body)
+	msg := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body)
 	addr := host
 	if !strings.Contains(addr, ":") {
 		addr += ":587"
@@ -126,9 +189,8 @@ func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
 	if user != "" {
 		auth = smtp.PlainAuth("", user, pass, strings.Split(host, ":")[0])
 	}
-	// best-effort; context cancel not supported by net/smtp
 	errCh := make(chan error, 1)
-	go func() { errCh <- smtp.SendMail(addr, auth, from, []string{to}, msg) }()
+	go func() { errCh <- sendMailStartTLS(addr, auth, user, from, []string{to}, msg) }()
 	select {
 	case <-ctx.Done():
 		return Result{Channel: "email", Error: ctx.Err().Error()}
@@ -177,14 +239,14 @@ func sendGitIssue(ctx context.Context, kind string, config map[string]any, token
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: kind, Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: kind, StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{Channel: kind, StatusCode: resp.StatusCode, Body: string(b), Success: ok, RetryAfter: parseRetryAfter(resp.Header)}
 }
 
 func postJSON(ctx context.Context, channel, url string, body []byte) Result {
@@ -193,15 +255,17 @@ func postJSON(ctx context.Context, channel, url string, body []byte) Result {
 		return Result{Channel: channel, Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: channel, Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: channel, StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{
+		Channel: channel, StatusCode: resp.StatusCode, Body: string(b), Success: ok,
+		RetryAfter: parseRetryAfter(resp.Header),
+	}
 }
 
 func str(m map[string]any, k, def string) string {

@@ -86,13 +86,17 @@ func isBlockedIP(ip net.IP) bool {
 	return false
 }
 
+// lookupIPAddr is a variable so tests can simulate a DNS answer that changes
+// between ValidateURL and the actual dial (DNS rebinding).
+var lookupIPAddr = net.DefaultResolver.LookupIPAddr
+
 // dialContext blocks connections to private IPs even after redirect/DNS rebinding.
 func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	ips, err := lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +117,29 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 		last = fmt.Errorf("no safe addresses")
 	}
 	return nil, last
+}
+
+// NewClient returns the hardened HTTP client every outbound channel must use.
+// The dialer re-checks addresses after DNS resolution, so a host that was
+// public during ValidateURL cannot rebind to a private address at dial time.
+func NewClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext:           safeDialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          10,
+			IdleConnTimeout:       30 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 2 {
+				return fmt.Errorf("too many redirects")
+			}
+			return ValidateURL(req.URL.String())
+		},
+	}
 }
 
 // Send posts JSON with HMAC headers. Timestamp + body signed to prevent replay.
@@ -136,27 +163,7 @@ func Send(ctx context.Context, targetURL, secret string, payload any) (Delivery,
 	req.Header.Set("X-Last-State-Signature", "sha256="+sig)
 	req.Header.Set("User-Agent", "laststate-trace/0.3")
 
-	transport := &http.Transport{
-		DialContext:           safeDialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          10,
-		IdleConnTimeout:       30 * time.Second,
-		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
-		// Disable redirects to prevent SSRF via open redirect
-		// (CheckRedirect set on client)
-	}
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 2 {
-				return fmt.Errorf("too many redirects")
-			}
-			return ValidateURL(req.URL.String())
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := NewClient().Do(req)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -176,6 +183,12 @@ func sign(secret, ts string, body []byte) string {
 
 // Verify is for receivers/tests.
 func Verify(secret, ts, sigHeader string, body []byte) error {
+	// Reject stale timestamps so a captured request can't be replayed later.
+	if stamp, err := strconv.ParseInt(ts, 10, 64); err != nil {
+		return fmt.Errorf("bad timestamp")
+	} else if now := time.Now().Unix(); stamp > now+300 || stamp < now-300 {
+		return fmt.Errorf("stale timestamp")
+	}
 	want := "sha256=" + sign(secret, ts, body)
 	if !hmac.Equal([]byte(want), []byte(sigHeader)) {
 		return fmt.Errorf("bad signature")

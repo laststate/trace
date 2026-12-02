@@ -4,6 +4,29 @@ export type LiveStatus = 'connecting' | 'live' | 'polling'
 
 interface LiveStreamOptions {
   onOverview: (data: any) => void
+  onIssueUpdate?: (update: IssueUpdate) => void
+}
+
+export interface IssueUpdate {
+  issueId: string
+  action: string
+  user?: string
+  at?: string
+}
+
+export function parseIssueUpdate(data: string): IssueUpdate | null {
+  try {
+    const raw = JSON.parse(data)
+    if (!raw || typeof raw.issue_id !== 'string' || typeof raw.action !== 'string') return null
+    return {
+      issueId: raw.issue_id,
+      action: raw.action,
+      user: typeof raw.user === 'string' ? raw.user : undefined,
+      at: typeof raw.at === 'string' ? raw.at : undefined,
+    }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -13,10 +36,12 @@ interface LiveStreamOptions {
  * EventSource reconnects on its own; we cap the retry cadence so a broken
  * backend is not hammered (after repeated failures it retries once a minute).
  */
-export function useLiveStream({ onOverview }: LiveStreamOptions) {
+export function useLiveStream({ onOverview, onIssueUpdate }: LiveStreamOptions) {
   const [status, setStatus] = useState<LiveStatus>('connecting')
   const cbRef = useRef(onOverview)
   cbRef.current = onOverview
+  const issueCbRef = useRef(onIssueUpdate)
+  issueCbRef.current = onIssueUpdate
 
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
@@ -41,6 +66,11 @@ export function useLiveStream({ onOverview }: LiveStreamOptions) {
         try {
           cbRef.current(JSON.parse(ev.data))
         } catch { /* malformed frame — skip */ }
+      })
+      es.addEventListener('issue_update', (ev: MessageEvent) => {
+        if (stopped) return
+        const update = parseIssueUpdate(ev.data)
+        if (update) issueCbRef.current?.(update)
       })
       es.onerror = () => {
         if (stopped) return

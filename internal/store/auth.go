@@ -225,11 +225,11 @@ func (s *Store) CreatePasswordlessUser(ctx context.Context, email, name string) 
 
 // SCIMGroup is an IdP-synced group inside one organization.
 type SCIMGroup struct {
-	ID         uuid.UUID
-	OrgID      uuid.UUID
+	ID          uuid.UUID
+	OrgID       uuid.UUID
 	DisplayName string
-	ExternalID string
-	Members    []uuid.UUID
+	ExternalID  string
+	Members     []uuid.UUID
 }
 
 // ListSCIMGroups returns groups in an org with member ids.

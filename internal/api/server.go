@@ -49,6 +49,16 @@ type Server struct {
 	// this; it exists so unit tests can provide a fake sessionResolver
 	// without a live database.
 	testResolver sessionResolver
+
+	eventsOnce sync.Once
+	events     *EventBus
+}
+
+// Events returns the in-memory bus used by SSE and ChatOps. It is created
+// lazily so tests that construct a bare Server still work.
+func (s *Server) Events() *EventBus {
+	s.eventsOnce.Do(func() { s.events = NewEventBus() })
+	return s.events
 }
 
 // loginLockoutEntry records the state of a locked-out account.
@@ -176,6 +186,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts", s.requireUI(s.apiCreateAlert, "admin"))
 	mux.HandleFunc("PATCH /api/alerts/{id}", s.requireUI(s.apiUpdateAlert, "admin"))
 	mux.HandleFunc("GET /api/webhooks/deliveries", s.requireUI(s.apiWebhookDeliveries, "admin"))
+	mux.HandleFunc("POST /api/chatops/slack", s.apiChatOpsSlack)
+	mux.HandleFunc("POST /api/chatops/slack/command", s.apiChatOpsSlackCommand)
+	mux.HandleFunc("POST /api/chatops/telegram", s.apiChatOpsTelegram)
+	mux.HandleFunc("POST /api/chatops/discord", s.apiChatOpsDiscord)
+	mux.HandleFunc("GET /api/deliveries", s.requireUI(s.apiDeliveries, "viewer"))
 	mux.HandleFunc("GET /api/channels", s.requireUI(s.apiChannels, "viewer"))
 	mux.HandleFunc("POST /api/channels", s.requireUI(s.apiCreateChannel, "admin"))
 	mux.HandleFunc("GET /api/auth/oidc/login", s.oidcLogin)
@@ -266,6 +281,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/public/crashes", s.apiPublicCrashes)
 	mux.HandleFunc("GET /api/public/crashes/by-arch", s.apiPublicCrashesByArch)
 	mux.HandleFunc("GET /api/public/crashes/by-region", s.apiPublicCrashesByRegion)
+
+	mux.HandleFunc("GET /public/status/{slug}", s.limitPublicStatus(s.publicStatusJSON))
+	mux.HandleFunc("GET /public/status/{slug}/feed.rss", s.limitPublicStatus(s.publicStatusFeed))
+	mux.HandleFunc("POST /public/status/{slug}/subscribe", s.limitPublicStatus(s.subscribeStatusPage))
+	mux.HandleFunc("GET /public/status/{slug}/subscribe/verify", s.limitPublicStatus(s.verifyStatusSubscription))
+	mux.HandleFunc("POST /public/status/{slug}/subscribe/verify", s.limitPublicStatus(s.verifyStatusSubscription))
+	mux.HandleFunc("GET /public/status/{slug}/unsubscribe", s.limitPublicStatus(s.unsubscribeStatusSubscription))
+	mux.HandleFunc("POST /public/status/{slug}/unsubscribe", s.limitPublicStatus(s.unsubscribeStatusSubscription))
+	mux.HandleFunc("GET /status/{slug}", s.limitPublicStatus(s.publicStatusPage))
+	mux.HandleFunc("GET /api/status/admin", s.requireStatusAdmin(s.apiStatusAdmin))
+	mux.HandleFunc("PUT /api/status/admin", s.requireStatusAdmin(s.apiStatusAdmin))
+	mux.HandleFunc("POST /api/status/admin/components", s.requireStatusAdmin(s.apiStatusComponents))
+	mux.HandleFunc("PATCH /api/status/admin/components/{id}", s.requireStatusAdmin(s.apiStatusComponent))
+	mux.HandleFunc("POST /api/status/admin/incidents", s.requireStatusAdmin(s.apiStatusIncidents))
 
 	// Device DNA
 	mux.HandleFunc("GET /api/devices/dna", s.requireUI(s.apiDeviceDNA, "viewer"))

@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
-	"time"
+	"strings"
 
 	"github.com/laststate/trace/internal/webhook"
 )
@@ -27,7 +26,7 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 	flat := flattenPayload(payload)
 	severity := flat["severity"]
 	action := "trigger"
-	if severity := stringsLower(severity); severity == "info" || severity == "resolved" {
+	if severity := strings.ToLower(severity); severity == "info" || severity == "resolved" {
 		if severity == "resolved" {
 			action = "resolve"
 		}
@@ -66,19 +65,18 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 		return Result{Channel: "pagerduty", Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: "pagerduty", Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: "pagerduty", StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{Channel: "pagerduty", StatusCode: resp.StatusCode, Body: string(b), Success: ok, RetryAfter: parseRetryAfter(resp.Header)}
 }
 
 func mapSeverityPD(s string) string {
-	switch stringsLower(s) {
+	switch strings.ToLower(s) {
 	case "fatal", "critical":
 		return "critical"
 	case "error":
@@ -92,24 +90,10 @@ func mapSeverityPD(s string) string {
 	}
 }
 
-func stringsLower(s string) string {
-	b := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b[i] = c
-	}
-	return string(b)
-}
-
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n]
+	return string(r[:n])
 }
-
-// Ensure unused import quiet if links always used
-var _ = fmt.Sprintf
