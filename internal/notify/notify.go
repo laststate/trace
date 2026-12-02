@@ -151,9 +151,8 @@ func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
 	if user != "" {
 		auth = smtp.PlainAuth("", user, pass, strings.Split(host, ":")[0])
 	}
-	// best-effort; context cancel not supported by net/smtp
 	errCh := make(chan error, 1)
-	go func() { errCh <- smtp.SendMail(addr, auth, from, []string{to}, msg) }()
+	go func() { errCh <- sendMailStartTLS(addr, auth, user, from, []string{to}, msg) }()
 	select {
 	case <-ctx.Done():
 		return Result{Channel: "email", Error: ctx.Err().Error()}
