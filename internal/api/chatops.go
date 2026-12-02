@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/laststate/trace/internal/store"
 )
 
 // ChatAction is a button press forwarded from Slack or Discord.
@@ -24,6 +26,21 @@ type ChatAction struct {
 	IssueID string
 	User    string
 	Channel string
+	Option  string
+}
+
+func parseSilenceDuration(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, fmt.Errorf("chatops: silence duration required")
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("chatops: invalid duration %q: %w", s, err)
+	}
+	if d <= 0 || d > 7*24*time.Hour {
+		return 0, fmt.Errorf("chatops: duration out of range")
+	}
+	return d, nil
 }
 
 func verifySlackSignature(secret string, r *http.Request, body []byte) error {
@@ -106,11 +123,28 @@ func parseDiscordAction(body []byte) (ChatAction, error) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		return ChatAction{}, err
 	}
-	parts := strings.SplitN(p.Data.CustomID, ":", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	parts := strings.Split(p.Data.CustomID, ":")
+	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
 		return ChatAction{}, fmt.Errorf("chatops: invalid custom_id")
 	}
-	return ChatAction{Action: parts[0], IssueID: parts[1], User: p.Member.User.ID, Channel: p.ChannelID}, nil
+	a := ChatAction{Action: parts[0], IssueID: parts[1], User: p.Member.User.ID, Channel: p.ChannelID}
+	if len(parts) == 3 {
+		a.Option = parts[2]
+	}
+	return a, nil
+}
+
+func (s *Server) chatIssue(r *http.Request, rawID string) (store.Project, uuid.UUID, error) {
+	var zero store.Project
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return zero, uuid.Nil, fmt.Errorf("invalid issue id")
+	}
+	project, err := s.Store.DefaultProject(r.Context())
+	if err != nil {
+		return zero, uuid.Nil, fmt.Errorf("project unavailable")
+	}
+	return project, id, nil
 }
 
 func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
@@ -128,9 +162,42 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 			return "could not resolve: " + err.Error()
 		}
 		return "Issue resolved in Trace"
-	case "ack", "assign", "silence", "create_issue", "runbook":
-		// These need fields that are not on the issues table yet. Report the
-		// limitation instead of pretending the action was applied.
+	case "ack":
+		project, id, err := s.chatIssue(r, a.IssueID)
+		if err != nil {
+			return err.Error()
+		}
+		if err := s.Store.AcknowledgeIssue(r.Context(), project.ID, id, nil); err != nil {
+			return "could not acknowledge: " + err.Error()
+		}
+		return "Issue acknowledged in Trace"
+	case "silence":
+		project, id, err := s.chatIssue(r, a.IssueID)
+		if err != nil {
+			return err.Error()
+		}
+		d, err := parseSilenceDuration(a.Option)
+		if err != nil {
+			return err.Error()
+		}
+		if err := s.Store.SilenceIssue(r.Context(), project.ID, id, time.Now().Add(d)); err != nil {
+			return "could not silence: " + err.Error()
+		}
+		return fmt.Sprintf("Issue silenced for %s", d)
+	case "assign":
+		userID, err := uuid.Parse(a.Option)
+		if err != nil {
+			return "assign needs a user id"
+		}
+		project, id, err := s.chatIssue(r, a.IssueID)
+		if err != nil {
+			return err.Error()
+		}
+		if _, err := s.Store.AssignIssue(r.Context(), project.ID, id, &userID); err != nil {
+			return "could not assign: " + err.Error()
+		}
+		return "Issue assigned in Trace"
+	case "create_issue", "runbook":
 		return fmt.Sprintf("%s is not supported by this deployment", a.Action)
 	default:
 		return "unknown action"

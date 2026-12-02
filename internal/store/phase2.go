@@ -698,6 +698,33 @@ FROM events WHERE device_id=$1 ORDER BY received_at DESC LIMIT $2`, deviceID, li
 	return scanEvents(rows)
 }
 
+// AcknowledgeIssue records that a human took ownership of an incident in chat.
+func (s *Store) AcknowledgeIssue(ctx context.Context, projectID, id uuid.UUID, userID *uuid.UUID) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET acknowledged_at=now(), acknowledged_by=COALESCE($3, acknowledged_by)
+WHERE id=$1 AND project_id=$2`, id, projectID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SilenceIssue suppresses notifications for an issue until the given time.
+func (s *Store) SilenceIssue(ctx context.Context, projectID, id uuid.UUID, until time.Time) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE issues SET silenced_until=$3 WHERE id=$1 AND project_id=$2`, id, projectID, until)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) UpdateIssueStatus(ctx context.Context, projectID, id uuid.UUID, status string) (Issue, error) {
 	var i Issue
 	resolved := status == "resolved"
