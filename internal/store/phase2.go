@@ -725,6 +725,17 @@ SELECT thread_id FROM notify_threads WHERE project_id=$1 AND issue_id=$2 AND cha
 
 // RefreshPublicStatusPage re-computes the public crash stats materialized
 // view. Best-effort: a public status page must not fail incident handling.
+// IsIssueSilenced reports whether notifications for an issue are currently
+// suppressed via a chat silence action.
+func (s *Store) IsIssueSilenced(ctx context.Context, projectID, issueID uuid.UUID) bool {
+	var until *time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT silenced_until FROM issues WHERE id=$1 AND project_id=$2`, issueID, projectID).Scan(&until)
+	if err != nil || until == nil {
+		return false
+	}
+	return until.After(time.Now())
+}
+
 func (s *Store) RefreshPublicStatusPage(ctx context.Context) error {
 	_, err := s.Pool.Exec(ctx, `REFRESH MATERIALIZED VIEW CONCURRENTLY public_crash_stats`)
 	return err

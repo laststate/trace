@@ -668,6 +668,9 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 // for the given issue kind. This is separated from notifyIssue to allow error handling
 // at the ListChannels call site.
 func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string, payload map[string]any) {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return
+	}
 	channels, _ := w.Store.ListChannels(ctx, projectID)
 	for _, ch := range channels {
 		if en, _ := ch["enabled"].(bool); !en {
