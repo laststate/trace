@@ -26,6 +26,9 @@ Migrations are stored in `internal/db/migrations/` as numbered SQL files:
 011_users_mfa.sql   — MFA for users
 012_exports.sql     — Export functionality
 013_text_search.sql — Full-text search
+034_status_page.sql — Native public status pages and incident history
+035_notification_route_state.sql — Persisted route state and quiet hours
+036_pr_release_links.sql — Many-to-many PR/release links
 ```
 
 **Rules:**
@@ -75,6 +78,7 @@ go run ./cmd/trace --migrate down
 | `anomaly_events` | Detected anomaly records |
 | `fleet_health` | Fleet health scores |
 | `device_dna` | Device fingerprint data |
+| `notification_route_state` | Persisted route cooldown, first-seen, and acknowledgment state |
 
 ### Billing
 
@@ -94,6 +98,13 @@ go run ./cmd/trace --migrate down
 | `chaos_results` | Chaos engineering test results |
 | `postmortem_records` | Postmortem documents |
 | `pr_records` | PR integration records |
+| `pr_release_links` | PR-to-release associations |
+| `status_pages` | Per-project public status page settings |
+| `status_components` | Current component status and derivation thresholds |
+| `status_incidents` | Public incident state |
+| `status_incident_updates` | Public incident timeline |
+| `status_subscribers` | Confirmed public status-page subscribers |
+| `worker_schedule_runs` | Idempotent recurring worker schedule slots |
 
 ## Indexes
 

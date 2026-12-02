@@ -847,8 +847,8 @@ SELECT user_id FROM chat_user_map WHERE project_id=$1 AND chat=$2 AND chat_user_
 // LoadRoutes returns enabled routing rules for a project (notify.Route shape).
 func (s *Store) LoadRoutes(ctx context.Context, projectID uuid.UUID) ([]RouteRow, error) {
 	rows, err := s.Pool.Query(ctx, `
-SELECT name, match_severities, match_types, match_device_groups, match_releases,
-       channel, target, cooldown_seconds, escalate_after_seconds, escalate_channel, escalate_target
+SELECT id, name, match_severities, match_types, match_device_groups, match_releases,
+       channel, target, cooldown_seconds, quiet_hours, escalate_after_seconds, escalate_channel, escalate_target
 FROM notification_routes WHERE project_id=$1 AND enabled ORDER BY created_at`, projectID)
 	if err != nil {
 		return nil, err
@@ -857,9 +857,13 @@ FROM notification_routes WHERE project_id=$1 AND enabled ORDER BY created_at`, p
 	var out []RouteRow
 	for rows.Next() {
 		var r RouteRow
-		if err := rows.Scan(&r.Name, &r.MatchSeverities, &r.MatchTypes, &r.MatchDeviceGroups, &r.MatchReleases,
-			&r.Channel, &r.Target, &r.CooldownSeconds, &r.EscalateAfterSeconds, &r.EscalateChannel, &r.EscalateTarget); err != nil {
+		var quietHours []byte
+		if err := rows.Scan(&r.ID, &r.Name, &r.MatchSeverities, &r.MatchTypes, &r.MatchDeviceGroups, &r.MatchReleases,
+			&r.Channel, &r.Target, &r.CooldownSeconds, &quietHours, &r.EscalateAfterSeconds, &r.EscalateChannel, &r.EscalateTarget); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal(quietHours, &r.QuietHours); err != nil {
+			return nil, fmt.Errorf("decode quiet hours for route %q: %w", r.Name, err)
 		}
 		out = append(out, r)
 	}
@@ -868,6 +872,7 @@ FROM notification_routes WHERE project_id=$1 AND enabled ORDER BY created_at`, p
 
 // RouteRow mirrors notify.Route without importing notify into store.
 type RouteRow struct {
+	ID                   uuid.UUID
 	Name                 string
 	MatchSeverities      []string
 	MatchTypes           []string
@@ -876,9 +881,15 @@ type RouteRow struct {
 	Channel              string
 	Target               string
 	CooldownSeconds      int
+	QuietHours           []RouteHourWindow
 	EscalateAfterSeconds int
 	EscalateChannel      string
 	EscalateTarget       string
+}
+
+type RouteHourWindow struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
 
 // AcknowledgeIssue records that a human took ownership of an incident in chat.
@@ -936,6 +947,11 @@ RETURNING id,project_id,fingerprint,title,status,severity,event_count,affected_d
 	}
 	if err == nil {
 		_, _ = s.Pool.Exec(ctx, `INSERT INTO issue_activity(issue_id,project_id,action,body) VALUES($1,$2,'status',$3)`, id, projectID, status)
+		if resolved {
+			if err := s.ResolveStatusIncidentByFingerprint(ctx, projectID, "issue:"+i.Fingerprint, "The associated Trace issue was resolved."); err != nil {
+				return i, err
+			}
+		}
 	}
 	return i, err
 }
