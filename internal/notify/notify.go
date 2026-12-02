@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"github.com/laststate/trace/internal/webhook"
 )
@@ -20,6 +21,7 @@ type Result struct {
 	Body       string
 	Success    bool
 	Error      string
+	RetryAfter time.Duration `json:"-"`
 }
 
 // httpClient is the single hardened client used by every HTTP channel. It is a
@@ -204,7 +206,10 @@ func postJSON(ctx context.Context, channel, url string, body []byte) Result {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: channel, StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{
+		Channel: channel, StatusCode: resp.StatusCode, Body: string(b), Success: ok,
+		RetryAfter: parseRetryAfter(resp.Header),
+	}
 }
 
 func str(m map[string]any, k, def string) string {

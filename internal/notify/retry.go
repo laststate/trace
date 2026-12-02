@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,11 +56,19 @@ func DeliverWithRetry(ctx context.Context, kind, target, secret string, config m
 		}
 	}
 
+	return deliverWithRetryFn(ctx, opts, rendered, func(ctx context.Context) Result {
+		return Deliver(ctx, kind, target, secret, config, payload)
+	})
+}
+
+// deliverWithRetryFn is the retry loop with the sender injected, so 429 and
+// Retry-After behavior can be tested without a real network.
+func deliverWithRetryFn(ctx context.Context, opts Options, rendered string, fn func(context.Context) Result) (Result, []Delivery) {
 	var history []Delivery
 	var last Result
 	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
 		start := time.Now()
-		last = Deliver(ctx, kind, target, secret, config, payload)
+		last = fn(ctx)
 		d := Delivery{
 			Result:   last,
 			Attempt:  attempt,
@@ -80,6 +90,9 @@ func DeliverWithRetry(ctx context.Context, kind, target, secret string, config m
 			break
 		}
 		delay := backoff(opts.BaseDelay, opts.MaxDelay, attempt)
+		if last.StatusCode == 429 && last.RetryAfter > delay {
+			delay = last.RetryAfter
+		}
 		select {
 		case <-ctx.Done():
 			last.Error = ctx.Err().Error()
@@ -113,6 +126,24 @@ func backoff(base, max time.Duration, attempt int) time.Duration {
 		return max
 	}
 	return d
+}
+
+// parseRetryAfter accepts both delta-seconds and HTTP-date forms. Invalid or
+// missing values mean "no hint" so the caller falls back to exponential backoff.
+func parseRetryAfter(h http.Header) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if when, err := http.ParseTime(v); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // RenderTemplate fills {{key}} placeholders from payload map.
