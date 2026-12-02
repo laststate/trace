@@ -65,17 +65,22 @@ func sendWebhook(ctx context.Context, url, secret string, payload any) Result {
 }
 
 func slackBody(text string, flat map[string]string, threadTS string) []byte {
+	issueID := flat["issue_id"]
 	blocks := []map[string]any{
 		{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncate(flat["title"], 140)}},
 		{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": truncate(flat["summary"], 2000)}},
 		{"type": "context", "elements": []map[string]string{
 			{"type": "mrkdwn", "text": "*severity* " + flat["severity"]},
 		}},
-		{"type": "actions", "elements": []map[string]any{
-			{"type": "button", "action_id": "ack", "text": map[string]string{"type": "plain_text", "text": "Acknowledge"}},
-			{"type": "button", "action_id": "silence", "text": map[string]string{"type": "plain_text", "text": "Silence 2h"}, "value": "2h"},
-			{"type": "button", "action_id": "resolve", "text": map[string]string{"type": "plain_text", "text": "Resolve"}},
-		}},
+	}
+	if issueID != "" {
+		// Buttons must carry the issue id back to /api/chatops/slack or the
+		// action can't resolve which incident it applies to.
+		blocks = append(blocks, map[string]any{"type": "actions", "elements": []map[string]any{
+			{"type": "button", "action_id": "ack", "text": map[string]string{"type": "plain_text", "text": "Acknowledge"}, "value": issueID},
+			{"type": "button", "action_id": "silence", "text": map[string]string{"type": "plain_text", "text": "Silence 2h"}, "value": issueID + "|2h"},
+			{"type": "button", "action_id": "resolve", "text": map[string]string{"type": "plain_text", "text": "Resolve"}, "value": issueID},
+		}})
 	}
 	body := map[string]any{"text": text, "blocks": blocks}
 	if threadTS != "" {
@@ -98,7 +103,26 @@ func sendSlack(ctx context.Context, url string, config map[string]any, payload a
 			text = t
 		}
 	}
-	return postJSON(ctx, "slack", url, slackBody(text, flattenPayload(payload), str(config, "thread_ts", "")))
+	r := postJSON(ctx, "slack", url, slackBody(text, flattenPayload(payload), str(config, "thread_ts", "")))
+	// Slack returns HTTP 200 with ok:false on logical errors.
+	if r.Success && !slackOK(r.Body) {
+		r.Success = false
+		if r.Error == "" {
+			r.Error = "slack returned ok:false"
+		}
+	}
+	return r
+}
+
+func slackOK(body string) bool {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		return true // not a Slack API response; don't falsely fail
+	}
+	if ok, present := m["ok"].(bool); present {
+		return ok
+	}
+	return true
 }
 
 func discordBody(content string, flat map[string]string, messageID string) []byte {
@@ -113,6 +137,16 @@ func discordBody(content string, flat map[string]string, messageID string) []byt
 	}
 	if messageID != "" {
 		body["message_reference"] = map[string]string{"message_id": messageID}
+	}
+	if id := flat["issue_id"]; id != "" {
+		body["components"] = []map[string]any{{
+			"type": 1,
+			"components": []map[string]any{
+				{"type": 2, "style": 2, "label": "Acknowledge", "custom_id": "ack:" + id},
+				{"type": 2, "style": 2, "label": "Silence 2h", "custom_id": "silence:" + id + ":2h"},
+				{"type": 2, "style": 4, "label": "Resolve", "custom_id": "resolve:" + id},
+			},
+		}}
 	}
 	b, _ := json.Marshal(body)
 	return b
@@ -212,7 +246,7 @@ func sendGitIssue(ctx context.Context, kind string, config map[string]any, token
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: kind, StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{Channel: kind, StatusCode: resp.StatusCode, Body: string(b), Success: ok, RetryAfter: parseRetryAfter(resp.Header)}
 }
 
 func postJSON(ctx context.Context, channel, url string, body []byte) Result {

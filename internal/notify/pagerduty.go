@@ -72,7 +72,7 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
-	return Result{Channel: "pagerduty", StatusCode: resp.StatusCode, Body: string(b), Success: ok}
+	return Result{Channel: "pagerduty", StatusCode: resp.StatusCode, Body: string(b), Success: ok, RetryAfter: parseRetryAfter(resp.Header)}
 }
 
 func mapSeverityPD(s string) string {

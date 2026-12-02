@@ -43,6 +43,7 @@ type Event struct {
 // RouteState carries dedup and acknowledgment state between evaluations.
 type RouteState struct {
 	Last  map[string]time.Time
+	First map[string]time.Time
 	Acked map[string]time.Time
 }
 
@@ -95,22 +96,28 @@ func ResolveRoutes(routes []Route, ev Event, state *RouteState) []Route {
 			continue
 		}
 		last, seen := state.Last[r.Name]
-		if seen && r.Cooldown > 0 && ev.At.Sub(last) < r.Cooldown {
-			continue
-		}
-		out = append(out, r)
-		if !seen || r.Cooldown <= 0 || ev.At.Sub(last) >= r.Cooldown {
+		cooldownSuppress := seen && r.Cooldown > 0 && ev.At.Sub(last) < r.Cooldown
+		if !cooldownSuppress {
+			out = append(out, r)
 			state.Last[r.Name] = ev.At
 		}
 		if r.EscalateAfter > 0 && r.EscalateChannel != "" {
-			if ack, ok := state.Acked[r.Name]; !ok || ev.At.Sub(ack) >= r.EscalateAfter {
-				marked := last
-				if !seen {
-					marked = ev.At
-				}
-				if ev.At.Sub(marked) >= r.EscalateAfter {
-					out = append(out, Route{Name: r.Name + "-escalation", Channel: r.EscalateChannel, Target: r.EscalateTarget})
-				}
+			// Track time-since-first, not last event, so a steady stream can't
+			// reset the escalation clock. Cooldown suppression doesn't block it.
+			if state.First == nil {
+				state.First = make(map[string]time.Time)
+			}
+			since, ok := state.First[r.Name]
+			if !ok {
+				state.First[r.Name] = ev.At
+				since = ev.At
+			}
+			acked := false
+			if ack, ok := state.Acked[r.Name]; ok && ev.At.Sub(ack) < r.EscalateAfter {
+				acked = true
+			}
+			if !acked && ev.At.Sub(since) >= r.EscalateAfter {
+				out = append(out, Route{Name: r.Name + "-escalation", Channel: r.EscalateChannel, Target: r.EscalateTarget})
 			}
 		}
 	}

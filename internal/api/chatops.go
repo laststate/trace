@@ -102,8 +102,14 @@ func parseSlackAction(payload []byte) (ChatAction, error) {
 	if len(p.Actions) == 0 || p.Actions[0].ActionID == "" {
 		return ChatAction{}, fmt.Errorf("chatops: no action")
 	}
+	value := p.Actions[0].Value
+	// Silence buttons encode `<issue_id>|<duration>`; everything else is just id.
+	id, option := value, ""
+	if i := strings.IndexByte(value, '|'); i >= 0 {
+		id, option = value[:i], value[i+1:]
+	}
 	return ChatAction{
-		Action: p.Actions[0].ActionID, IssueID: p.Actions[0].Value,
+		Action: p.Actions[0].ActionID, IssueID: id, Option: option,
 		User: p.User.ID, Channel: p.Channel.ID,
 	}, nil
 }
@@ -392,6 +398,14 @@ func (s *Server) apiChatOpsDiscord(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := verifyDiscordSignature(os.Getenv("TRACE_CHATOPS_DISCORD_PUBLIC_KEY"), r, body); err != nil {
 		writeErr(w, 401, "bad_signature", err.Error(), false)
+		return
+	}
+	// Discord validates the endpoint by sending type=1 PING; answer type=1.
+	var probe struct {
+		Type int `json:"type"`
+	}
+	if json.Unmarshal(body, &probe) == nil && probe.Type == 1 {
+		writeJSON(w, 200, map[string]any{"type": 1})
 		return
 	}
 	action, err := parseDiscordAction(body)

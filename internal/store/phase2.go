@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -434,8 +435,24 @@ func (s *Store) RecordNotifyDelivery(ctx context.Context, projectID uuid.UUID, k
 	}
 	_, err := s.Pool.Exec(ctx, `
 INSERT INTO notify_deliveries(project_id,channel_kind,target,success,status_code,attempts,error,body_preview)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, kind, target, success, status, attempts, errBody, errBody)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, kind, sanitizeDeliveryTarget(target), success, status, attempts, errBody, errBody)
 	return err
+}
+
+// sanitizeDeliveryTarget never persists webhook secrets. A URL keeps only
+// scheme + host; userinfo, path, query and fragment (where tokens live) go.
+func sanitizeDeliveryTarget(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	// Non-URL targets (chat ids, channel ids) are not secrets; keep short form.
+	if len(raw) > 200 {
+		raw = raw[:200]
+	}
+	return raw
 }
 
 // NotifyDelivery is one recorded delivery attempt, newest first.

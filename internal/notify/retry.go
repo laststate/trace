@@ -164,6 +164,25 @@ func defaultTemplate() string {
 	return "[{{severity}}] {{title}}\n{{summary}}\n{{url}}"
 }
 
+func issueMap(v any) map[string]any {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		return t
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return nil
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			return nil
+		}
+		return m
+	}
+}
+
 func flattenPayload(payload any) map[string]string {
 	out := map[string]string{
 		"title": "Trace alert", "severity": "error", "summary": "", "url": "", "type": "alert",
@@ -183,7 +202,9 @@ func flattenPayload(payload any) map[string]string {
 	if s, ok := m["summary"].(string); ok {
 		out["summary"] = s
 	}
-	if issue, ok := m["issue"].(map[string]any); ok {
+	// `issue` may arrive as map[string]any (JSON round-trip) or as a struct
+	// like store.Issue; normalize both so title/severity/id/summary are read.
+	if issue := issueMap(m["issue"]); issue != nil {
 		if t, ok := issue["title"].(string); ok {
 			out["title"] = t
 		}

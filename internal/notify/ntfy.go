@@ -3,9 +3,9 @@ package notify
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/laststate/trace/internal/webhook"
@@ -69,18 +69,22 @@ func sendPushover(ctx context.Context, config map[string]any, payload any) Resul
 		return Result{Channel: "pushover", Error: err.Error()}
 	}
 	flat := flattenPayload(payload)
-	form := map[string]string{"token": token, "user": user, "message": truncate(flat["summary"], 1024), "title": truncate(flat["title"], 250)}
-	body, _ := json.Marshal(form)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api, bytes.NewReader(body))
+	form := url.Values{
+		"token":   {token},
+		"user":    {user},
+		"message": {truncate(flat["summary"], 1024)},
+		"title":   {truncate(flat["title"], 250)},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Result{Channel: "pushover", Error: err.Error()}
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: "pushover", Error: err.Error()}
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	return Result{Channel: "pushover", StatusCode: resp.StatusCode, Body: string(b), Success: resp.StatusCode >= 200 && resp.StatusCode < 300}
+	return Result{Channel: "pushover", StatusCode: resp.StatusCode, Body: string(b), Success: resp.StatusCode >= 200 && resp.StatusCode < 300, RetryAfter: parseRetryAfter(resp.Header)}
 }

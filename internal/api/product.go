@@ -331,7 +331,7 @@ func (s *Server) apiCreateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch body.Kind {
-	case "webhook", "slack", "discord", "email", "github", "gitlab":
+	case "webhook", "slack", "discord", "telegram", "ntfy", "pushover", "email", "github", "gitlab", "pagerduty", "pd":
 	default:
 		writeErr(w, 400, "bad_kind", "unsupported channel kind", false)
 		return

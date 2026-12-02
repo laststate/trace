@@ -136,6 +136,9 @@ func (w *Worker) tick(ctx context.Context) {
 }
 
 func (w *Worker) fireEscalationLevel(ctx context.Context, projectID, issueID, policyID uuid.UUID, level int, lvl map[string]any, payload map[string]any) {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return
+	}
 	if urls, ok := lvl["webhooks"].([]any); ok {
 		for _, u := range urls {
 			url, _ := u.(string)
@@ -490,6 +493,9 @@ func (w *Worker) processIssueEvent(ctx context.Context, ev store.Event, dec deco
 }
 
 func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, kind string) error {
+	if w.Store.IsIssueSilenced(ctx, projectID, issueID) {
+		return nil
+	}
 	issue, err := w.Store.GetIssueForWorker(ctx, projectID, issueID)
 	if err != nil {
 		return err
@@ -549,7 +555,7 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 			if err := w.Store.RecordWebhook(ctx, projectID, &rid, kind, target, last.StatusCode, last.Success, last.Body+last.Error, payload); err != nil {
 				w.Log.Warn("record webhook", "err", err, "rule", rid)
 			}
-			if err := w.Store.RecordNotifyDelivery(ctx, projectID, channel, target, last.Success, last.StatusCode, len(history), last.Error+last.Body); err != nil {
+			if err := w.Store.RecordNotifyDelivery(ctx, projectID, channel, target, last.Success, last.StatusCode, len(history), last.Error); err != nil {
 				w.Log.Warn("record notify delivery", "err", err, "channel", channel)
 			}
 			if last.Success {
@@ -557,7 +563,7 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 					w.Log.Warn("mark alert fired", "err", err, "rule", rid)
 				}
 			} else {
-				w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "error", last.Error+last.Body)
+				w.Store.LogAlertSkip(ctx, projectID, &issueID, &rid, kind, "error", last.Error)
 			}
 		}
 	}
@@ -724,7 +730,7 @@ func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID 
 		if err := w.Store.RecordWebhook(ctx, projectID, nil, kind, kindCh, res.StatusCode, res.Success, res.Body+res.Error, payload); err != nil {
 			w.Log.Warn("record webhook (channel)", "err", err, "channel", kindCh)
 		}
-		if err := w.Store.RecordNotifyDelivery(ctx, projectID, kindCh, strCfg(cfg, "webhook_url"), res.Success, res.StatusCode, len(hist), res.Error+res.Body); err != nil {
+		if err := w.Store.RecordNotifyDelivery(ctx, projectID, kindCh, strCfg(cfg, "webhook_url"), res.Success, res.StatusCode, len(hist), res.Error); err != nil {
 			w.Log.Warn("record notify delivery (channel)", "err", err, "channel", kindCh)
 		}
 	}
