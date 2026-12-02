@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/laststate/trace/internal/webhook"
 )
@@ -66,8 +65,7 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 		return Result{Channel: "pagerduty", Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: "pagerduty", Error: err.Error()}
 	}

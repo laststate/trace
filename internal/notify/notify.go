@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/smtp"
 	"strings"
-	"time"
 
 	"github.com/laststate/trace/internal/webhook"
 )
@@ -22,6 +21,11 @@ type Result struct {
 	Success    bool
 	Error      string
 }
+
+// httpClient is the single hardened client used by every HTTP channel. It is a
+// variable so tests can substitute a transport; production always uses the
+// SSRF-safe client from internal/webhook.
+var httpClient = webhook.NewClient()
 
 func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[string]any, payload any) Result {
 	switch strings.ToLower(kind) {
@@ -177,7 +181,7 @@ func sendGitIssue(ctx context.Context, kind string, config map[string]any, token
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: kind, Error: err.Error()}
 	}
@@ -193,8 +197,7 @@ func postJSON(ctx context.Context, channel, url string, body []byte) Result {
 		return Result{Channel: channel, Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return Result{Channel: channel, Error: err.Error()}
 	}
