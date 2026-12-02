@@ -1,0 +1,99 @@
+[
+  {
+    "name": "Fatal events 24h",
+    "formula": "COUNT(events WHERE severity='fatal' AND received_at >= now()-24h)",
+    "data_source": "trace.events",
+    "column": "severity",
+    "aggregation": "count",
+    "owner": "Trace / On-call",
+    "granularity": "hourly",
+    "dimensions": ["project", "release", "architecture", "device"],
+    "higher_is_better": false
+  },
+  {
+    "name": "Open issue count",
+    "formula": "COUNT(issues WHERE status IN ('open','investigating'))",
+    "data_source": "trace.issues",
+    "column": "id",
+    "aggregation": "count",
+    "owner": "Trace / Triage",
+    "granularity": "daily",
+    "dimensions": ["project", "severity", "release", "owner"],
+    "higher_is_better": false
+  },
+  {
+    "name": "Affected devices rate",
+    "formula": "fatal_device_ids / active_device_ids",
+    "data_source": "trace.events",
+    "column": "device_id",
+    "aggregation": "rate",
+    "owner": "Fleet",
+    "granularity": "daily",
+    "dimensions": ["firmware", "hardware_revision", "region"],
+    "higher_is_better": false
+  },
+  {
+    "name": "Fleet health score",
+    "formula": "0.40*crash_component + 0.25*uptime + 0.15*battery + 0.10*ota + 0.10*temperature",
+    "data_source": "trace.fleet_scores",
+    "column": "score",
+    "aggregation": "mean",
+    "owner": "Fleet",
+    "granularity": "daily",
+    "dimensions": ["firmware", "hardware_revision", "project"],
+    "target": 80,
+    "warning_pct": 0.625,
+    "critical_pct": 0.375,
+    "higher_is_better": true
+  },
+  {
+    "name": "Ingest accept rate",
+    "formula": "accepted / (accepted + rejected)",
+    "data_source": "trace.metrics",
+    "column": "trace_ingest_accepted_total",
+    "aggregation": "rate",
+    "owner": "Platform",
+    "granularity": "hourly",
+    "dimensions": ["relay", "project"],
+    "target": 0.99,
+    "warning_pct": 0.99,
+    "critical_pct": 0.95,
+    "higher_is_better": true
+  },
+  {
+    "name": "Webhook delivery success",
+    "formula": "delivered / attempted",
+    "data_source": "trace.metrics",
+    "column": "trace_webhook_delivered_total",
+    "aggregation": "rate",
+    "owner": "Integrations",
+    "granularity": "hourly",
+    "dimensions": ["channel", "project"],
+    "target": 0.99,
+    "warning_pct": 0.99,
+    "critical_pct": 0.95,
+    "higher_is_better": true
+  },
+  {
+    "name": "Dead jobs count",
+    "formula": "COUNT(jobs WHERE attempts >= max_attempts AND state='failed')",
+    "data_source": "trace.jobs",
+    "column": "id",
+    "aggregation": "count",
+    "owner": "Platform",
+    "granularity": "hourly",
+    "dimensions": ["type", "queue"],
+    "higher_is_better": false
+  },
+  {
+    "name": "Median time to resolution",
+    "formula": "MEDIAN(resolved_at - first_seen) for resolved issues",
+    "data_source": "trace.issues",
+    "column": "resolved_at",
+    "aggregation": "median",
+    "owner": "Triage",
+    "granularity": "weekly",
+    "dimensions": ["severity", "project", "release"],
+    "higher_is_better": false
+  }
+]
