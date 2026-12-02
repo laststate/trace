@@ -37,6 +37,8 @@ horizontally scaled.
 - **Rate limiting**: Per-IP and per-token rate limits.
 - **CORS**: Configurable allowed origins.
 - **OpenAPI**: Full API specification generated from code.
+- **Native status page**: Public status and incident history are served from
+  Trace telemetry; see [STATUS_PAGE.md](./STATUS_PAGE.md).
 
 ### Worker Pipeline
 

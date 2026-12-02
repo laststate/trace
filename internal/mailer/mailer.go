@@ -23,10 +23,11 @@ import (
 
 // Kind constants for mailer_logs.kind.
 const (
-	KindVerification = "verification"
-	KindReset        = "reset"
-	KindMfaCode      = "mfa_code"
-	KindInvite       = "invite"
+	KindVerification    = "verification"
+	KindReset           = "reset"
+	KindMfaCode         = "mfa_code"
+	KindInvite          = "invite"
+	KindStatusSubscribe = "status_subscribe"
 )
 
 // Mailer is the interface for sending emails.
@@ -35,6 +36,7 @@ type Mailer interface {
 	SendResetEmail(ctx context.Context, email, resetToken string) error
 	SendMfaCode(ctx context.Context, email, mfaCode string) error
 	SendInviteEmail(ctx context.Context, email, orgName, inviteToken string) error
+	SendStatusSubscribeEmail(ctx context.Context, email, verificationURL, unsubscribeURL string) error
 }
 
 // SMTPMailer is the production mailer that sends emails via SMTP.
@@ -134,6 +136,25 @@ Accept here (set your name and password):
 Best,
 LastState team`, orgName, m.cfg.PublicURL, inviteToken)
 	return m.send(ctx, email, subject, body)
+}
+
+func (m *SMTPMailer) SendStatusSubscribeEmail(ctx context.Context, email, verificationURL, unsubscribeURL string) error {
+	if !m.isConfigured() {
+		return fmt.Errorf("smtp not configured; cannot verify status-page subscription")
+	}
+	return m.send(ctx, email, "Confirm status updates - LastState Trace", fmt.Sprintf(`Hi,
+
+Confirm your subscription to status updates by opening this link:
+
+%s
+
+If you did not request this, ignore this email.
+
+After confirming, you can unsubscribe at any time using this link:
+
+%s
+
+LastState Trace`, verificationURL, unsubscribeURL))
 }
 
 // send sends an email via SMTP. Returns error if SMTP is not configured or send fails.

@@ -282,6 +282,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/public/crashes/by-arch", s.apiPublicCrashesByArch)
 	mux.HandleFunc("GET /api/public/crashes/by-region", s.apiPublicCrashesByRegion)
 
+	mux.HandleFunc("GET /public/status/{slug}", s.limitPublicStatus(s.publicStatusJSON))
+	mux.HandleFunc("GET /public/status/{slug}/feed.rss", s.limitPublicStatus(s.publicStatusFeed))
+	mux.HandleFunc("POST /public/status/{slug}/subscribe", s.limitPublicStatus(s.subscribeStatusPage))
+	mux.HandleFunc("GET /public/status/{slug}/subscribe/verify", s.limitPublicStatus(s.verifyStatusSubscription))
+	mux.HandleFunc("POST /public/status/{slug}/subscribe/verify", s.limitPublicStatus(s.verifyStatusSubscription))
+	mux.HandleFunc("GET /public/status/{slug}/unsubscribe", s.limitPublicStatus(s.unsubscribeStatusSubscription))
+	mux.HandleFunc("POST /public/status/{slug}/unsubscribe", s.limitPublicStatus(s.unsubscribeStatusSubscription))
+	mux.HandleFunc("GET /status/{slug}", s.limitPublicStatus(s.publicStatusPage))
+	mux.HandleFunc("GET /api/status/admin", s.requireStatusAdmin(s.apiStatusAdmin))
+	mux.HandleFunc("PUT /api/status/admin", s.requireStatusAdmin(s.apiStatusAdmin))
+	mux.HandleFunc("POST /api/status/admin/components", s.requireStatusAdmin(s.apiStatusComponents))
+	mux.HandleFunc("PATCH /api/status/admin/components/{id}", s.requireStatusAdmin(s.apiStatusComponent))
+	mux.HandleFunc("POST /api/status/admin/incidents", s.requireStatusAdmin(s.apiStatusIncidents))
+
 	// Device DNA
 	mux.HandleFunc("GET /api/devices/dna", s.requireUI(s.apiDeviceDNA, "viewer"))
 	mux.HandleFunc("GET /api/devices/dna/clones", s.requireUI(s.apiDeviceDNAClones, "viewer"))

@@ -22,6 +22,7 @@ const openapiJSON = `{
     { "name": "projects", "description": "Project management" },
     { "name": "alerts", "description": "Alert rules & notifications" },
     { "name": "channels", "description": "Notification channels" },
+    { "name": "status", "description": "Native public status page" },
     { "name": "admin", "description": "Admin & billing" },
     { "name": "analytics", "description": "Analytics export" }
   ],
@@ -328,6 +329,143 @@ const openapiJSON = `{
         "tags": ["issues"],
         "summary": "Project overview with trends and KPIs",
         "security": [{ "bearerAuth": [] }]
+      }
+    },
+    "/status/{slug}": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Render a public status page",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Public HTML status page", "content": { "text/html": { "schema": { "type": "string" } } } },
+          "404": { "description": "Status page not found" }
+        }
+      }
+    },
+    "/public/status/{slug}": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Read the public status projection",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Public status, components, and incident timeline" },
+          "404": { "description": "Status page not found" },
+          "429": { "description": "Rate limit exceeded" }
+        }
+      }
+    },
+    "/public/status/{slug}/feed.rss": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Read the public incident RSS feed",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "RSS 2.0 incident feed", "content": { "application/rss+xml": { "schema": { "type": "string" } } } },
+          "404": { "description": "Status page not found" }
+        }
+      }
+    },
+    "/public/status/{slug}/subscribe": {
+      "post": {
+        "tags": ["status"],
+        "summary": "Request email updates for a public status page",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["email"], "properties": { "email": { "type": "string", "format": "email" } } }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": { "type": "object", "required": ["email"], "properties": { "email": { "type": "string", "format": "email" } } }
+            }
+          }
+        },
+        "responses": {
+          "202": { "description": "Verification email queued" },
+          "429": { "description": "Rate limit exceeded" }
+        }
+      }
+    },
+    "/public/status/{slug}/subscribe/verify": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Display a confirmation form without activating the subscription",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "token", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Confirmation form" }, "400": { "description": "Invalid token" } }
+      },
+      "post": {
+        "tags": ["status"],
+        "summary": "Confirm an email subscription",
+        "responses": { "303": { "description": "Redirect to the public status page" } }
+      }
+    },
+    "/public/status/{slug}/unsubscribe": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Display an unsubscribe confirmation form",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "token", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Unsubscribe confirmation form" } }
+      },
+      "post": {
+        "tags": ["status"],
+        "summary": "Unsubscribe from email updates",
+        "responses": { "200": { "description": "Subscription removed" } }
+      }
+    },
+    "/api/status/admin": {
+      "get": {
+        "tags": ["status"],
+        "summary": "Read status page settings and components",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Page settings and component configuration" } }
+      },
+      "put": {
+        "tags": ["status"],
+        "summary": "Create or update status page settings",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Updated status page settings" } }
+      }
+    },
+    "/api/status/admin/components": {
+      "post": {
+        "tags": ["status"],
+        "summary": "Create or update a status component and its thresholds",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Component configuration" } }
+      }
+    },
+    "/api/status/admin/components/{id}": {
+      "patch": {
+        "tags": ["status"],
+        "summary": "Set or clear a manual component status override",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "description": "Component updated" } }
+      }
+    },
+    "/api/status/admin/incidents": {
+      "post": {
+        "tags": ["status"],
+        "summary": "Open a status incident or append a timeline update",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Incident or update created" } }
       }
     },
     "/api/query/events": {

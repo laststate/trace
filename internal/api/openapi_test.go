@@ -18,6 +18,7 @@ func TestOpenAPIJSONValid(t *testing.T) {
 	required := []string{
 		"/v1/ingest", "/api/issues", "/api/events", "/openapi.json",
 		"/health/live", "/api/auth/login", "/api/search",
+		"/status/{slug}", "/public/status/{slug}", "/api/status/admin",
 	}
 	for _, p := range required {
 		if paths[p] == nil {
