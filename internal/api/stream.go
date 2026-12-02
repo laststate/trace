@@ -63,11 +63,21 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request) {
 	defer tick.Stop()
 	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
+	events, unsubscribe := s.Events().Subscribe()
+	defer unsubscribe()
 
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case frame, ok := <-events:
+			if !ok {
+				return
+			}
+			if _, err := w.Write(frame); err != nil {
+				return
+			}
+			fl.Flush()
 		case <-tick.C:
 			if !snapshot() {
 				return

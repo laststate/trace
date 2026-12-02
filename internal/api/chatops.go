@@ -134,6 +134,15 @@ func parseDiscordAction(body []byte) (ChatAction, error) {
 	return a, nil
 }
 
+func (s *Server) publishChatAction(a ChatAction) {
+	s.Events().Publish("issue_update", map[string]any{
+		"issue_id": a.IssueID,
+		"action":   a.Action,
+		"user":     a.User,
+		"at":       time.Now().UTC(),
+	})
+}
+
 func (s *Server) chatIssue(r *http.Request, rawID string) (store.Project, uuid.UUID, error) {
 	var zero store.Project
 	id, err := uuid.Parse(rawID)
@@ -161,6 +170,7 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		if _, err := s.Store.UpdateIssueStatus(r.Context(), project.ID, id, "resolved"); err != nil {
 			return "could not resolve: " + err.Error()
 		}
+		s.publishChatAction(a)
 		return "Issue resolved in Trace"
 	case "ack":
 		project, id, err := s.chatIssue(r, a.IssueID)
@@ -170,6 +180,7 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		if err := s.Store.AcknowledgeIssue(r.Context(), project.ID, id, nil); err != nil {
 			return "could not acknowledge: " + err.Error()
 		}
+		s.publishChatAction(a)
 		return "Issue acknowledged in Trace"
 	case "silence":
 		project, id, err := s.chatIssue(r, a.IssueID)
@@ -183,6 +194,7 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		if err := s.Store.SilenceIssue(r.Context(), project.ID, id, time.Now().Add(d)); err != nil {
 			return "could not silence: " + err.Error()
 		}
+		s.publishChatAction(a)
 		return fmt.Sprintf("Issue silenced for %s", d)
 	case "assign":
 		userID, err := uuid.Parse(a.Option)
@@ -196,6 +208,7 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		if _, err := s.Store.AssignIssue(r.Context(), project.ID, id, &userID); err != nil {
 			return "could not assign: " + err.Error()
 		}
+		s.publishChatAction(a)
 		return "Issue assigned in Trace"
 	case "create_issue", "runbook":
 		return fmt.Sprintf("%s is not supported by this deployment", a.Action)

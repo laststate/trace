@@ -49,6 +49,16 @@ type Server struct {
 	// this; it exists so unit tests can provide a fake sessionResolver
 	// without a live database.
 	testResolver sessionResolver
+
+	eventsOnce sync.Once
+	events     *EventBus
+}
+
+// Events returns the in-memory bus used by SSE and ChatOps. It is created
+// lazily so tests that construct a bare Server still work.
+func (s *Server) Events() *EventBus {
+	s.eventsOnce.Do(func() { s.events = NewEventBus() })
+	return s.events
 }
 
 // loginLockoutEntry records the state of a locked-out account.

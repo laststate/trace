@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/check-entry-bundle.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
-    "test": "npx --yes tsx src/App.test.ts && npx --yes tsx src/helpers.test.ts && npx --yes tsx src/lep/codec.test.ts && npx --yes tsx src/lib/telemetry.test.ts && npx --yes tsx src/charts.test.ts",
+    "test": "npx --yes tsx src/App.test.ts && npx --yes tsx src/helpers.test.ts && npx --yes tsx src/lep/codec.test.ts && npx --yes tsx src/lib/telemetry.test.ts && npx --yes tsx src/charts.test.ts && npx --yes tsx src/live.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
     "serve:dist": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
