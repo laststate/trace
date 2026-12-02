@@ -698,6 +698,31 @@ FROM events WHERE device_id=$1 ORDER BY received_at DESC LIMIT $2`, deviceID, li
 	return scanEvents(rows)
 }
 
+// SaveNotifyThread records the chat thread used for an incident.
+func (s *Store) SaveNotifyThread(ctx context.Context, projectID, issueID uuid.UUID, channel, threadID string) error {
+	if threadID == "" {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `
+INSERT INTO notify_threads(project_id, issue_id, channel, thread_id)
+VALUES($1,$2,$3,$4)
+ON CONFLICT (project_id, issue_id, channel)
+DO UPDATE SET thread_id=EXCLUDED.thread_id, updated_at=now()`, projectID, issueID, channel, threadID)
+	return err
+}
+
+// GetNotifyThread returns the thread id for an incident, or "" when none was
+// recorded yet (the first notification creates it).
+func (s *Store) GetNotifyThread(ctx context.Context, projectID, issueID uuid.UUID, channel string) (string, error) {
+	var id string
+	err := s.Pool.QueryRow(ctx, `
+SELECT thread_id FROM notify_threads WHERE project_id=$1 AND issue_id=$2 AND channel=$3`, projectID, issueID, channel).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // AcknowledgeIssue records that a human took ownership of an incident in chat.
 func (s *Store) AcknowledgeIssue(ctx context.Context, projectID, id uuid.UUID, userID *uuid.UUID) error {
 	tag, err := s.Pool.Exec(ctx, `

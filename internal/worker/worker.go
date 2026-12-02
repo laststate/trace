@@ -689,11 +689,35 @@ func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID 
 		}
 		var cfg map[string]any
 		_ = json.Unmarshal(conf, &cfg)
+		if cfg == nil {
+			cfg = map[string]any{}
+		}
+		thread, err := w.Store.GetNotifyThread(ctx, projectID, issueID, kindCh)
+		if err != nil {
+			w.Log.Warn("get notify thread", "err", err, "channel", kindCh)
+		}
+		switch kindCh {
+		case "slack":
+			if thread != "" {
+				cfg["thread_ts"] = thread
+			}
+		case "discord":
+			if thread != "" {
+				cfg["message_id"] = thread
+			}
+		}
 		res, hist := notify.DeliverWithRetry(ctx, kindCh, strCfg(cfg, "webhook_url"), secret, cfg, payload, notify.Options{
 			MaxAttempts: 4,
 			BaseDelay:   500 * time.Millisecond,
 			Template:    strCfg(cfg, "template"),
 		})
+		if res.Success {
+			if threadID := notify.ParseThreadID(kindCh, res.Body); threadID != "" {
+				if err := w.Store.SaveNotifyThread(ctx, projectID, issueID, kindCh, threadID); err != nil {
+					w.Log.Warn("save notify thread", "err", err, "channel", kindCh)
+				}
+			}
+		}
 		if err := w.Store.RecordWebhook(ctx, projectID, nil, kind, kindCh, res.StatusCode, res.Success, res.Body+res.Error, payload); err != nil {
 			w.Log.Warn("record webhook (channel)", "err", err, "channel", kindCh)
 		}

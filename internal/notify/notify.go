@@ -35,10 +35,10 @@ func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[s
 		return sendWebhook(ctx, targetOrURL, secret, payload)
 	case "slack":
 		url := str(config, "webhook_url", targetOrURL)
-		return sendSlack(ctx, url, payload)
+		return sendSlack(ctx, url, config, payload)
 	case "discord":
 		url := str(config, "webhook_url", targetOrURL)
-		return sendDiscord(ctx, url, payload)
+		return sendDiscord(ctx, url, config, payload)
 	case "telegram":
 		return sendTelegram(ctx, config, payload)
 	case "email":
@@ -60,7 +60,29 @@ func sendWebhook(ctx context.Context, url, secret string, payload any) Result {
 	return Result{Channel: "webhook", StatusCode: d.StatusCode, Body: d.Body, Success: d.Success}
 }
 
-func sendSlack(ctx context.Context, url string, payload any) Result {
+func slackBody(text string, flat map[string]string, threadTS string) []byte {
+	blocks := []map[string]any{
+		{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncate(flat["title"], 140)}},
+		{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": truncate(flat["summary"], 2000)}},
+		{"type": "context", "elements": []map[string]string{
+			{"type": "mrkdwn", "text": "*severity* " + flat["severity"]},
+		}},
+		{"type": "actions", "elements": []map[string]any{
+			{"type": "button", "action_id": "ack", "text": map[string]string{"type": "plain_text", "text": "Acknowledge"}},
+			{"type": "button", "action_id": "silence", "text": map[string]string{"type": "plain_text", "text": "Silence 2h"}, "value": "2h"},
+			{"type": "button", "action_id": "resolve", "text": map[string]string{"type": "plain_text", "text": "Resolve"}},
+		}},
+	}
+	body := map[string]any{"text": text, "blocks": blocks}
+	if threadTS != "" {
+		// Without this the reply lands in the channel, not the incident thread.
+		body["thread_ts"] = threadTS
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+func sendSlack(ctx context.Context, url string, config map[string]any, payload any) Result {
 	if err := webhook.ValidateURL(url); err != nil {
 		return Result{Channel: "slack", Error: err.Error()}
 	}
@@ -72,22 +94,27 @@ func sendSlack(ctx context.Context, url string, payload any) Result {
 			text = t
 		}
 	}
-	// Block kit-ish attachment for richer mobile push
-	flat := flattenPayload(payload)
-	body, _ := json.Marshal(map[string]any{
-		"text": text,
-		"blocks": []map[string]any{
-			{"type": "header", "text": map[string]string{"type": "plain_text", "text": truncate(flat["title"], 140)}},
-			{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": truncate(flat["summary"], 2000)}},
-			{"type": "context", "elements": []map[string]string{
-				{"type": "mrkdwn", "text": "*severity* " + flat["severity"]},
-			}},
-		},
-	})
-	return postJSON(ctx, "slack", url, body)
+	return postJSON(ctx, "slack", url, slackBody(text, flattenPayload(payload), str(config, "thread_ts", "")))
 }
 
-func sendDiscord(ctx context.Context, url string, payload any) Result {
+func discordBody(content string, flat map[string]string, messageID string) []byte {
+	body := map[string]any{
+		"content": content,
+		"embeds": []map[string]any{{
+			"title":       truncate(flat["title"], 200),
+			"description": truncate(flat["summary"], 1500),
+			"color":       0xE74C3C,
+			"url":         flat["url"],
+		}},
+	}
+	if messageID != "" {
+		body["message_reference"] = map[string]string{"message_id": messageID}
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+func sendDiscord(ctx context.Context, url string, config map[string]any, payload any) Result {
 	if err := webhook.ValidateURL(url); err != nil {
 		return Result{Channel: "discord", Error: err.Error()}
 	}
@@ -100,17 +127,7 @@ func sendDiscord(ctx context.Context, url string, payload any) Result {
 	if len(content) > 1900 {
 		content = content[:1900]
 	}
-	flat := flattenPayload(payload)
-	body, _ := json.Marshal(map[string]any{
-		"content": content,
-		"embeds": []map[string]any{{
-			"title":       truncate(flat["title"], 200),
-			"description": truncate(flat["summary"], 1500),
-			"color":       0xE74C3C,
-			"url":         flat["url"],
-		}},
-	})
-	return postJSON(ctx, "discord", url, body)
+	return postJSON(ctx, "discord", url, discordBody(content, flattenPayload(payload), str(config, "message_id", "")))
 }
 
 func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
