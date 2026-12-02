@@ -100,7 +100,7 @@ func sendTelegram(ctx context.Context, config map[string]any, payload any) Resul
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	return Result{
 		Channel: "telegram", StatusCode: resp.StatusCode, Body: string(b),
-		Success: resp.StatusCode >= 200 && resp.StatusCode < 300,
+		Success:    resp.StatusCode >= 200 && resp.StatusCode < 300,
 		RetryAfter: parseRetryAfter(resp.Header),
 	}
 }

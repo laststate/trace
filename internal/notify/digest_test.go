@@ -8,9 +8,9 @@ import (
 
 func TestBuildDigest(t *testing.T) {
 	d := BuildDigest(DigestData{
-		Window: 24 * time.Hour,
+		Window:         24 * time.Hour,
 		TopRegressions: []string{"HardFault in main", "WDT reset"},
-		NewFatal: 3, TotalEvents: 120, FleetHealth: 82.5,
+		NewFatal:       3, TotalEvents: 120, FleetHealth: 82.5,
 	})
 	for _, want := range []string{"Digest", "24h0m0s", "HardFault in main", "WDT reset", "New fatal | 3", "Total events | 120", "Fleet health | 82.5"} {
 		if !strings.Contains(d, want) {
