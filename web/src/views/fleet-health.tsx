@@ -1,6 +1,7 @@
 // Fleet Health Score view — shows device health rankings and trend.
 import React, { useState, useEffect } from 'react'
 import { api } from '../api'
+import { AreaChart, COLORS } from '../charts'
 import { Gauge, TrendingDown, TrendingUp } from '../icons'
 
 interface HealthData {
@@ -121,24 +122,23 @@ export default function FleetHealthView() {
         </div>
       </div>
 
-      {/* Trend chart placeholder */}
+      {/* Trend — real series with the same RAG thresholds used by the score card. */}
       <div className="panel" style={{ marginTop: '1.5rem' }}>
-        <h3 style={{ marginTop: 0 }}>Health Score Trend</h3>
+        <div className="panel-head">
+          <h3>Health score trend</h3>
+          <span className="meta">RAG: ≥80 healthy · 50–79 degraded · 30–49 watch · &lt;30 critical</span>
+        </div>
         {data?.trend?.length ? (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Date</th><th>Average Score</th></tr></thead>
-              <tbody>
-                {data.trend.map((t: any, i: number) => (
-                  <tr key={i}>
-                    <td>{t.date}</td>
-                    <td>{t.score}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <div className="panel empty">No trend data</div>}
+          <AreaChart
+            series={data.trend.map((t: any) => ({ x: String(t.date || ''), y: Number(t.score) || 0 }))}
+            yLabel="score"
+            thresholds={[
+              { value: 80, color: COLORS.ok, label: '80' },
+              { value: 50, color: COLORS.warn, label: '50' },
+              { value: 30, color: COLORS.fatal, label: '30' },
+            ]}
+          />
+        ) : <div className="empty">Sem dados nesta janela</div>}
       </div>
     </div>
   )

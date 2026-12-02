@@ -24,7 +24,7 @@ test.describe('Trace SPA smoke', () => {
     await page.goto('/overview')
     await waitShell(page)
     if (!(await page.locator('.sidebar').count())) test.skip()
-    await page.getByRole('link', { name: 'Issues' }).click()
+    await page.locator('.sidebar').getByRole('link', { name: 'Issues' }).click()
     await expect(page).toHaveURL(/\/issues/)
     await page.getByRole('link', { name: 'Events' }).click()
     await expect(page).toHaveURL(/\/events/)

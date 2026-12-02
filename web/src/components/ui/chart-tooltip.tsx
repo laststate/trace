@@ -1,4 +1,4 @@
-import React, { useState, useRef, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 interface ChartTooltipProps {
   children: ReactNode
@@ -6,46 +6,24 @@ interface ChartTooltipProps {
   getValueLabel?: (value: number) => string
 }
 
+/** Optional wrapper for charts that want a DOM tooltip. Charts own their own tooltip by default. */
 export function ChartTooltip({ children, content, getValueLabel }: ChartTooltipProps) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  const formatValue = (value: number) => {
-    if (getValueLabel) return getValueLabel(value)
-    return value.toLocaleString()
-  }
+  const [hovered, setHovered] = useState(false)
+  const format = (value: number) => (getValueLabel ? getValueLabel(value) : value.toLocaleString())
 
   return (
-    <div
-      ref={containerRef}
-      className="relative"
-      onMouseEnter={() => setHoveredIndex(0)}
-      onMouseLeave={() => setHoveredIndex(null)}
-    >
+    <div className="ls-tooltip-anchor" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       {children}
-      {hoveredIndex !== null && content.length > 0 && (
-        <div
-          className="absolute top-0 right-0 z-50 pointer-events-none"
-          style={{ transform: 'translateY(-100%)', marginTop: '-8px' }}
-        >
-          <div className="bg-hsl-0-0-10 border border-hsl-0-0-12 rounded-lg px-2 py-1 shadow-lg">
-            <div className="text-xs font-medium text-hsl-0-0-96">
-              {content[hoveredIndex]?.x || '—'}
+      {hovered && content.length > 0 && (
+        <div className="ls-tooltip" role="tooltip">
+          <div className="ls-tooltip-label">{content[0].x}</div>
+          {content.map((item, i) => (
+            <div className="ls-row" key={i}>
+              <i className={`ls-swatch ls-swatch-${(i % 5) + 1}`} />
+              <span>{item.label || 'value'}</span>
+              <strong>{format(item.y)}</strong>
             </div>
-            <div className="text-xs text-hsl-0-0-64">
-              {content.map((item, i) => (
-                <div key={i} className="flex items-center gap-1">
-                  <span className={`w-2 h-2 rounded-full inline-block ${
-                    i === 0 ? 'bg-purple-500' : i === 1 ? 'bg-cyan-500' : 'bg-pink-500'
-                  }`} />
-                  <span>{item.label || 'value'}</span>
-                  <span className="font-medium text-hsl-0-0-96 ml-auto">
-                    {formatValue(item.y)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
       )}
     </div>
