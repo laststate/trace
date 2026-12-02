@@ -39,6 +39,8 @@ func Deliver(ctx context.Context, kind, targetOrURL, secret string, config map[s
 	case "discord":
 		url := str(config, "webhook_url", targetOrURL)
 		return sendDiscord(ctx, url, payload)
+	case "telegram":
+		return sendTelegram(ctx, config, payload)
 	case "email":
 		return sendEmail(ctx, config, payload)
 	case "github", "gitlab":
