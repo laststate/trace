@@ -176,6 +176,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts", s.requireUI(s.apiCreateAlert, "admin"))
 	mux.HandleFunc("PATCH /api/alerts/{id}", s.requireUI(s.apiUpdateAlert, "admin"))
 	mux.HandleFunc("GET /api/webhooks/deliveries", s.requireUI(s.apiWebhookDeliveries, "admin"))
+	mux.HandleFunc("POST /api/chatops/slack", s.apiChatOpsSlack)
+	mux.HandleFunc("POST /api/chatops/discord", s.apiChatOpsDiscord)
 	mux.HandleFunc("GET /api/deliveries", s.requireUI(s.apiDeliveries, "viewer"))
 	mux.HandleFunc("GET /api/channels", s.requireUI(s.apiChannels, "viewer"))
 	mux.HandleFunc("POST /api/channels", s.requireUI(s.apiCreateChannel, "admin"))
