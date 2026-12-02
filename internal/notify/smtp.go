@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
-	"strings"
 	"time"
 )
 
@@ -20,7 +19,10 @@ func requireStartTLS(user string, hasStartTLS bool) error {
 }
 
 func sendMailStartTLS(addr string, auth smtp.Auth, user string, from string, to []string, msg []byte) error {
-	host := strings.Split(addr, ":")[0]
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
 	dialer := net.Dialer{Timeout: 10 * time.Second}
 	conn, err := dialer.Dial("tcp", addr)
 	if err != nil {

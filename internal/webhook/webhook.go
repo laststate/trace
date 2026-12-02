@@ -183,6 +183,12 @@ func sign(secret, ts string, body []byte) string {
 
 // Verify is for receivers/tests.
 func Verify(secret, ts, sigHeader string, body []byte) error {
+	// Reject stale timestamps so a captured request can't be replayed later.
+	if stamp, err := strconv.ParseInt(ts, 10, 64); err != nil {
+		return fmt.Errorf("bad timestamp")
+	} else if now := time.Now().Unix(); stamp > now+300 || stamp < now-300 {
+		return fmt.Errorf("stale timestamp")
+	}
 	want := "sha256=" + sign(secret, ts, body)
 	if !hmac.Equal([]byte(want), []byte(sigHeader)) {
 		return fmt.Errorf("bad signature")

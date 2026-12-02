@@ -23,11 +23,12 @@ import (
 
 // ChatAction is a button press forwarded from Slack or Discord.
 type ChatAction struct {
-	Action  string
-	IssueID string
-	User    string
-	Channel string
-	Option  string
+	Action   string
+	IssueID  string
+	User     string
+	Channel  string
+	Option   string
+	Platform string
 }
 
 func parseSilenceDuration(s string) (time.Duration, error) {
@@ -110,7 +111,7 @@ func parseSlackAction(payload []byte) (ChatAction, error) {
 	}
 	return ChatAction{
 		Action: p.Actions[0].ActionID, IssueID: id, Option: option,
-		User: p.User.ID, Channel: p.Channel.ID,
+		User: p.User.ID, Channel: p.Channel.ID, Platform: "slack",
 	}, nil
 }
 
@@ -134,7 +135,7 @@ func parseDiscordAction(body []byte) (ChatAction, error) {
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
 		return ChatAction{}, fmt.Errorf("chatops: invalid custom_id")
 	}
-	a := ChatAction{Action: parts[0], IssueID: parts[1], User: p.Member.User.ID, Channel: p.ChannelID}
+	a := ChatAction{Action: parts[0], IssueID: parts[1], User: p.Member.User.ID, Channel: p.ChannelID, Platform: "discord"}
 	if len(parts) == 3 {
 		a.Option = parts[2]
 	}
@@ -244,21 +245,53 @@ func (s *Server) applyChatAction(r *http.Request, a ChatAction) string {
 		s.publishChatAction(a)
 		return fmt.Sprintf("Issue silenced for %s", d)
 	case "assign":
-		userID, err := uuid.Parse(a.Option)
-		if err != nil {
-			return "assign needs a user id"
-		}
 		project, id, err := s.chatIssue(r, a.IssueID)
 		if err != nil {
 			return err.Error()
+		}
+		var userID uuid.UUID
+		// Explicit Trace user id wins; otherwise resolve a mapped chat identity.
+		if uid, perr := uuid.Parse(a.Option); perr == nil {
+			userID = uid
+		} else if uid, ok := s.Store.ResolveChatUser(r.Context(), project.ID, a.Platform, a.User); ok {
+			userID = uid
+		} else {
+			return "assign needs a user id or a mapped chat user"
 		}
 		if _, err := s.Store.AssignIssue(r.Context(), project.ID, id, &userID); err != nil {
 			return "could not assign: " + err.Error()
 		}
 		s.publishChatAction(a)
 		return "Issue assigned in Trace"
-	case "create_issue", "runbook":
-		return fmt.Sprintf("%s is not supported by this deployment", a.Action)
+	case "create_issue":
+		project, err := s.Store.DefaultProject(r.Context())
+		if err != nil {
+			return "project unavailable"
+		}
+		title := a.Option
+		if title == "" {
+			title = "ChatOps incident"
+		}
+		iss, err := s.Store.CreateManualIssue(r.Context(), project.ID, title, "warning", "Opened from chat")
+		if err != nil {
+			return "could not create issue: " + err.Error()
+		}
+		s.publishChatAction(a)
+		return fmt.Sprintf("Created issue %s", iss.ID)
+	case "runbook":
+		project, id, err := s.chatIssue(r, a.IssueID)
+		if err != nil {
+			return err.Error()
+		}
+		iss, err := s.Store.GetIssueForWorker(r.Context(), project.ID, id)
+		if err != nil {
+			return "issue not found"
+		}
+		owner, runbookURL, ok := s.Store.MatchRunbook(r.Context(), project.ID, iss.Fingerprint)
+		if !ok {
+			return "no runbook registered for this fingerprint"
+		}
+		return fmt.Sprintf("owner: %s\nrunbook: %s", owner, runbookURL)
 	default:
 		return "unknown action"
 	}

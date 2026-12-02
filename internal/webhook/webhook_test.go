@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 func TestSignVerify(t *testing.T) {
 	body := []byte(`{"hello":"world"}`)
-	ts := "1710000000"
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	secret := "sekrit"
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(ts))
@@ -101,7 +102,7 @@ func TestIsBlockedIPHelpersViaValidate(t *testing.T) {
 
 func TestVerifyEmptySecretStillComputes(t *testing.T) {
 	body := []byte("{}")
-	ts := "1"
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(""))
 	mac.Write([]byte(ts))
 	mac.Write([]byte("."))

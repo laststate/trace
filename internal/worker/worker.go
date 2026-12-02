@@ -509,6 +509,10 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 		"issue":      issue,
 		"project_id": projectID.String(),
 	}, notify.Evidence{EventID: issueID.String()})
+	if owner, runbookURL, ok := w.Store.MatchRunbook(ctx, projectID, issue.Fingerprint); ok {
+		payload["owner"] = owner
+		payload["runbook_url"] = runbookURL
+	}
 
 	// legacy alert_rules webhook path
 	for _, k := range kinds {
@@ -573,8 +577,8 @@ func (w *Worker) notifyIssue(ctx context.Context, projectID, issueID uuid.UUID, 
 	if _, chErr = w.Store.ListChannels(ctx, projectID); chErr != nil {
 		w.Log.Warn("list channels failed — skipping channel fan-out", "project", projectID, "err", chErr)
 	}
-	if err != nil {
-		w.Log.Warn("list channels failed — skipping channel fan-out", "project", projectID, "err", err)
+	if chErr != nil {
+		w.Log.Warn("list channels failed — skipping channel fan-out", "project", projectID, "err", chErr)
 	} else {
 		w.notifyChannelsForIssue(ctx, projectID, issueID, kind, payload)
 	}
@@ -692,6 +696,7 @@ func (w *Worker) notifyChannelsForIssue(ctx context.Context, projectID, issueID 
 			continue
 		}
 		kindCh, _, secret, conf, err := w.Store.GetChannel(ctx, projectID, id)
+		kindCh = strings.ToLower(kindCh)
 		if err != nil {
 			w.Log.Warn("get channel failed", "channel", id, "err", err)
 			continue

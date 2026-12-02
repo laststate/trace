@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/laststate/trace/internal/webhook"
 )
@@ -26,7 +26,7 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 	flat := flattenPayload(payload)
 	severity := flat["severity"]
 	action := "trigger"
-	if severity := stringsLower(severity); severity == "info" || severity == "resolved" {
+	if severity := strings.ToLower(severity); severity == "info" || severity == "resolved" {
 		if severity == "resolved" {
 			action = "resolve"
 		}
@@ -76,7 +76,7 @@ func sendPagerDuty(ctx context.Context, routingKey string, config map[string]any
 }
 
 func mapSeverityPD(s string) string {
-	switch stringsLower(s) {
+	switch strings.ToLower(s) {
 	case "fatal", "critical":
 		return "critical"
 	case "error":
@@ -90,24 +90,10 @@ func mapSeverityPD(s string) string {
 	}
 }
 
-func stringsLower(s string) string {
-	b := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b[i] = c
-	}
-	return string(b)
-}
-
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n]
+	return string(r[:n])
 }
-
-// Ensure unused import quiet if links always used
-var _ = fmt.Sprintf

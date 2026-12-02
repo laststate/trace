@@ -77,8 +77,8 @@ func deliverWithRetryFn(ctx context.Context, opts Options, rendered string, fn f
 			Final:    attempt == opts.MaxAttempts || last.Success || !retryable(last),
 			Template: opts.Template,
 		}
-		if len(rendered) > 200 {
-			d.Rendered = rendered[:200] + "…"
+		if len([]rune(rendered)) > 200 {
+			d.Rendered = truncate(rendered, 200) + "…"
 		} else {
 			d.Rendered = rendered
 		}
@@ -202,6 +202,12 @@ func flattenPayload(payload any) map[string]string {
 	if s, ok := m["summary"].(string); ok {
 		out["summary"] = s
 	}
+	if s, ok := m["owner"].(string); ok && s != "" {
+		out["owner"] = s
+	}
+	if s, ok := m["runbook_url"].(string); ok && s != "" {
+		out["runbook_url"] = s
+	}
 	// `issue` may arrive as map[string]any (JSON round-trip) or as a struct
 	// like store.Issue; normalize both so title/severity/id/summary are read.
 	if issue := issueMap(m["issue"]); issue != nil {
@@ -220,10 +226,7 @@ func flattenPayload(payload any) map[string]string {
 	}
 	if out["summary"] == "" {
 		b, _ := json.Marshal(m)
-		if len(b) > 400 {
-			b = b[:400]
-		}
-		out["summary"] = string(b)
+		out["summary"] = truncate(string(b), 400)
 	}
 	return out
 }

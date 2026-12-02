@@ -1,4 +1,4 @@
-// Package notify delivers multi-channel alerts (webhook, slack, discord, email stub, github stub).
+// Package notify delivers multi-channel alerts.
 package notify
 
 import (
@@ -162,8 +162,8 @@ func sendDiscord(ctx context.Context, url string, config map[string]any, payload
 			content = t
 		}
 	}
-	if len(content) > 1900 {
-		content = content[:1900]
+	if len([]rune(content)) > 1900 {
+		content = truncate(content, 1900)
 	}
 	return postJSON(ctx, "discord", url, discordBody(content, flattenPayload(payload), str(config, "message_id", "")))
 }
@@ -180,7 +180,7 @@ func sendEmail(ctx context.Context, config map[string]any, payload any) Result {
 	flat := flattenPayload(payload)
 	subj := str(config, "subject", "[Trace] "+flat["title"])
 	body := RenderTemplate(str(config, "template", "Severity: {{severity}}\n\n{{title}}\n\n{{summary}}\n\n{{url}}"), payload)
-	msg := []byte("To: " + to + "\r\nSubject: " + subj + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body)
+	msg := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subj + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body)
 	addr := host
 	if !strings.Contains(addr, ":") {
 		addr += ":587"
