@@ -54,6 +54,8 @@ jobs:
         run: go test ./internal/store ./internal/api ./internal/worker -count=1 -timeout 180s
       - name: Build
         run: go build -o /tmp/trace ./cmd/trace
+      - name: Build production image
+        run: docker build --tag trace:ci .
       - name: E2E ingest→process (in-process)
         env:
           TRACE_DATABASE_URL: postgres://trace:trace@localhost:5432/trace?sslmode=disable
