@@ -4,7 +4,7 @@ export type View =
   | 'boots' | 'dead' | 'audit' | 'settings' | 'analytics' | 'compliance'
   | 'billing' | 'blog' | 'faq' | 'docs' | 'pricing'
   | 'fleet-health' | 'device-dna' | 'pr' | 'chaos' | 'lep-explorer'
-  | 'memorial-wall' | 'public-api' | 'anomaly'
+  | 'memorial-wall' | 'public-api' | 'anomaly' | 'deliveries'
 
 export const NAV: { id: View; label: string; section?: string }[] = [
   { id: 'overview', label: 'Overview', section: 'Monitor' },
@@ -21,6 +21,7 @@ export const NAV: { id: View; label: string; section?: string }[] = [
   { id: 'chaos', label: 'Chaos', section: 'Test' },
   { id: 'anomaly', label: 'Anomaly' },
   { id: 'alerts', label: 'Alerts', section: 'Integrate' },
+  { id: 'deliveries', label: 'Delivery log' },
   { id: 'channels', label: 'Channels' },
   { id: 'relays', label: 'Relays' },
   { id: 'lep-explorer', label: 'LEP Explorer' },

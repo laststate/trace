@@ -43,6 +43,7 @@ const LEPExplorerView = lazy(() => import('./views/lep-explorer'))
 const MemorialWallView = lazy(() => import('./views/memorial-wall'))
 const PublicAPIView = lazy(() => import('./views/public-api'))
 const FleetHealthView = lazy(() => import('./views/fleet-health'))
+const DeliveriesView = lazy(() => import('./views/deliveries'))
 const DeviceDNAView = lazy(() => import('./views/device-dna'))
 const ChaosView = lazy(() => import('./views/chaos'))
 const AnomalyView = lazy(() => import('./views/anomaly'))
@@ -1090,6 +1091,7 @@ cat events-*.ndjson | clickhouse-client --query="INSERT INTO trace_events FORMAT
 
   if (view === 'billing') return <Suspense fallback={<Loading label="Loading billing…" />}><BillingView /></Suspense>
   if (view === 'fleet-health') return <Suspense fallback={<Loading label="Loading fleet health…" />}><FleetHealthView /></Suspense>
+  if (view === 'deliveries') return <Suspense fallback={<Loading label="Loading delivery log…" />}><DeliveriesView /></Suspense>
   if (view === 'device-dna') return <Suspense fallback={<Loading label="Loading device DNA…" />}><DeviceDNAView /></Suspense>
   if (view === 'chaos') return <Suspense fallback={<Loading label="Loading chaos…" />}><ChaosView /></Suspense>
   if (view === 'lep-explorer') return <Suspense fallback={<Loading label="Loading LEP explorer…" />}><LEPExplorerView /></Suspense>
