@@ -438,6 +438,44 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, kind, target, success, status, atte
 	return err
 }
 
+// NotifyDelivery is one recorded delivery attempt, newest first.
+type NotifyDelivery struct {
+	ID         uuid.UUID `json:"id"`
+	Channel    string    `json:"channel"`
+	Target     string    `json:"target"`
+	Success    bool      `json:"success"`
+	StatusCode int       `json:"status_code"`
+	Attempts   int       `json:"attempts"`
+	Error      string    `json:"error,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// ListNotifyDeliveries returns the delivery log for a project.
+func (s *Store) ListNotifyDeliveries(ctx context.Context, projectID uuid.UUID, limit int) ([]NotifyDelivery, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.Pool.Query(ctx, `
+SELECT id, channel_kind, target, success, status_code, attempts, error, created_at
+FROM notify_deliveries WHERE project_id=$1 ORDER BY created_at DESC LIMIT $2`, projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]NotifyDelivery, 0)
+	for rows.Next() {
+		var d NotifyDelivery
+		if err := rows.Scan(&d.ID, &d.Channel, &d.Target, &d.Success, &d.StatusCode, &d.Attempts, &d.Error, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
+}
+
 // HasScope checks org-level granular scope grant (role_scopes). Falls back to true if table empty/missing.
 func (s *Store) HasScope(ctx context.Context, orgID uuid.UUID, role, scope string) bool {
 	var n int

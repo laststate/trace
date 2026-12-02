@@ -342,6 +342,15 @@ func Channels() map[string]any {
 	return map[string]any{"items": items}
 }
 
+// NotifyDeliveries returns a sample delivery log for the mock API.
+func NotifyDeliveries() map[string]any {
+	items := []map[string]any{
+		{"id": "DL-001", "channel": "slack", "target": "hooks.slack.example/alpha", "success": true, "status_code": 200, "attempts": 1, "error": "", "created_at": now().Add(-3 * time.Minute).Format(time.RFC3339)},
+		{"id": "DL-002", "channel": "telegram", "target": "chat-88213", "success": false, "status_code": 429, "attempts": 3, "error": "rate limited", "created_at": now().Add(-11 * time.Minute).Format(time.RFC3339)},
+	}
+	return map[string]any{"items": items}
+}
+
 // Relays returns a list of relays.
 func Relays() map[string]any {
 	items := []map[string]any{

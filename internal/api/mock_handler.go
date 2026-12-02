@@ -95,6 +95,7 @@ func (s *MockServer) Handler() http.Handler {
 	mux.HandleFunc("GET /api/alerts", s.handleAlerts)
 	mux.HandleFunc("POST /api/alerts", s.handleCreateAlert)
 	mux.HandleFunc("PATCH /api/alerts/{id}", s.handleUpdateAlert)
+	mux.HandleFunc("GET /api/deliveries", s.handleDeliveries)
 	mux.HandleFunc("GET /api/channels", s.handleChannels)
 	mux.HandleFunc("POST /api/channels", s.handleCreateChannel)
 	mux.HandleFunc("GET /api/relays", s.handleRelays)
@@ -399,6 +400,10 @@ func (s *MockServer) handleCreateAlert(w http.ResponseWriter, r *http.Request) {
 
 func (s *MockServer) handleUpdateAlert(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"id": r.PathValue("id"), "updated": true})
+}
+
+func (s *MockServer) handleDeliveries(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, mockdata.NotifyDeliveries())
 }
 
 func (s *MockServer) handleChannels(w http.ResponseWriter, r *http.Request) {

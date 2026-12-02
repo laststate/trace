@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,6 +20,24 @@ func (s *Server) apiAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := s.Store.ListAlertRules(r.Context(), p.ID)
+	if err != nil {
+		writeErr(w, 500, "internal", err.Error(), true)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (s *Server) apiDeliveries(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "no_project", err.Error(), false)
+		return
+	}
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, _ = strconv.Atoi(raw)
+	}
+	items, err := s.Store.ListNotifyDeliveries(r.Context(), p.ID, limit)
 	if err != nil {
 		writeErr(w, 500, "internal", err.Error(), true)
 		return
