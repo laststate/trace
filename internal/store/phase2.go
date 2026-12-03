@@ -239,6 +239,22 @@ SELECT EXISTS(SELECT 1 FROM memberships WHERE user_id=$1 AND organization_id=$2)
 	return ok, nil
 }
 
+// OrgRole returns the caller's membership role in the given organization.
+// Authorization MUST use this instead of the role carried in the session when
+// an X-Org-ID header switches the active tenant: the session role belongs to
+// the organization the user logged into, not necessarily the one being acted
+// on. Unknown membership fails closed with ErrNotFound.
+func (s *Store) OrgRole(ctx context.Context, userID, orgID uuid.UUID) (string, error) {
+	var role string
+	err := s.Pool.QueryRow(ctx, `
+SELECT role FROM memberships WHERE user_id=$1 AND organization_id=$2`,
+		userID, orgID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return role, err
+}
+
 // AcceptInvite redeems invite token and adds membership.
 func (s *Store) AcceptInvite(ctx context.Context, tokenSecret string, password, name string) (User, Session, string, error) {
 	rows, err := s.Pool.Query(ctx, `

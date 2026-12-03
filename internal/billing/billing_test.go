@@ -252,6 +252,49 @@ func TestHMACVerify_SupportsRotation(t *testing.T) {
 	}
 }
 
+// a signed webhook event must be converted into an entitlement update
+// with the same idempotency key used by the admin API.
+func TestEntitlementRequestFromEvent(t *testing.T) {
+	org := uuid.New()
+	evt := billing.BillingEvent{
+		ID:             "evt_sub_upgraded",
+		Type:           "customer.subscription.updated",
+		OrganizationID: org,
+		Data: map[string]any{
+			"status": "active", "plan_tier": "pro", "customer_id": "cus_1",
+		},
+	}
+	req, ok := billing.EntitlementRequestFromEvent(evt)
+	if !ok {
+		t.Fatal("subscription event should be applicable")
+	}
+	if req.BillingEventID != "evt_sub_upgraded" || req.PlanTier != "pro" ||
+		req.SubscriptionStatus != billing.StatusActive || req.BillingCustomerRef != "cus_1" {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+
+	// Canceled events without an explicit status still map to a valid state.
+	evt.Type = "customer.subscription.deleted"
+	evt.Data = map[string]any{"tier": "pro"}
+	req, ok = billing.EntitlementRequestFromEvent(evt)
+	if !ok || req.SubscriptionStatus != billing.StatusCanceled {
+		t.Fatalf("cancel event: ok=%v req=%+v", ok, req)
+	}
+
+	// Telemetry-only events and events without an idempotency key must not
+	// mutate entitlement state.
+	evt.Type = "usage.limit_exceeded"
+	if _, ok := billing.EntitlementRequestFromEvent(evt); ok {
+		t.Fatal("usage telemetry must not apply entitlements")
+	}
+	evt.ID = ""
+	evt.Type = "invoice.paid"
+	evt.Data = map[string]any{"plan_tier": "pro"}
+	if _, ok := billing.EntitlementRequestFromEvent(evt); ok {
+		t.Fatal("event without billing_event_id must not apply entitlements")
+	}
+}
+
 func TestApplyEntitlements_AppliesNewState(t *testing.T) {
 	st := &fakeAdminStore{
 		subs: map[uuid.UUID]store.OrgSubscription{
@@ -333,25 +376,26 @@ type fakeAdminStore struct {
 	lastSet store.OrgSubscription
 }
 
-func (f *fakeAdminStore) GetOrgSubscription(ctx context.Context, orgID uuid.UUID) (store.OrgSubscription, error) {
-	s, ok := f.subs[orgID]
+func (f *fakeAdminStore) ApplyEntitlementsAtomically(ctx context.Context, orgID uuid.UUID, billingEventID, tier, status string, graceEndsAt *time.Time, customerRef, subscriptionRef, actor, reason string, payload json.RawMessage) (store.OrgSubscription, bool, error) {
+	prev, ok := f.subs[orgID]
 	if !ok {
-		return store.OrgSubscription{}, store.ErrNotFound
+		return store.OrgSubscription{}, false, store.ErrNotFound
 	}
-	return s, nil
-}
-
-func (f *fakeAdminStore) SetOrgSubscription(ctx context.Context, sub store.OrgSubscription, actor, reason string) (store.OrgSubscription, error) {
-	f.lastSet = sub
-	f.subs[sub.OrganizationID] = sub
-	return sub, nil
-}
-
-func (f *fakeAdminStore) RecordEntitlementEvent(ctx context.Context, orgID uuid.UUID, billingEventID, tier, status string, graceEndsAt *time.Time, actor string, payload json.RawMessage) (bool, error) {
 	key := orgID.String() + ":" + billingEventID
 	if f.events[key] {
-		return false, nil
+		return prev, false, nil
 	}
 	f.events[key] = true
-	return true, nil
+	next := store.OrgSubscription{
+		OrganizationID:         orgID,
+		PlanTier:               tier,
+		SubscriptionStatus:     status,
+		GracePeriodEndsAt:      graceEndsAt,
+		TrialEndsAt:            prev.TrialEndsAt,
+		BillingCustomerRef:     customerRef,
+		BillingSubscriptionRef: subscriptionRef,
+	}
+	f.subs[orgID] = next
+	f.lastSet = next
+	return next, true, nil
 }

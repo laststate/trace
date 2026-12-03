@@ -30,6 +30,10 @@ func (f *fakeSessionResolver) UserIsMemberOfOrg(ctx context.Context, userID, org
 	return true, nil
 }
 
+func (f *fakeSessionResolver) OrgRole(ctx context.Context, userID, orgID uuid.UUID) (string, error) {
+	return f.session.Role, nil
+}
+
 func (f *fakeSessionResolver) TouchSession(ctx context.Context, sessionID uuid.UUID, ip, userAgent string) error {
 	return nil
 }

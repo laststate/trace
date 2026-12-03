@@ -608,6 +608,18 @@ FROM devices WHERE project_id=$1 ORDER BY last_seen DESC LIMIT $2`, projectID, l
 	return out, rows.Err()
 }
 
+// OrgIDForProject resolves the owning organization of an ingest token's
+// project. Used by the quota middleware to bill token-authenticated ingest
+// to the same organization as session-authenticated ingest.
+func (s *Store) OrgIDForProject(ctx context.Context, projectID uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := s.Pool.QueryRow(ctx, `SELECT organization_id FROM projects WHERE id=$1`, projectID).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	return orgID, err
+}
+
 func (s *Store) DefaultProject(ctx context.Context) (Project, error) {
 	var p Project
 	err := s.Pool.QueryRow(ctx, `SELECT id,organization_id,name,slug,description FROM projects ORDER BY created_at ASC LIMIT 1`).

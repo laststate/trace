@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -71,37 +72,12 @@ func (s *Server) apiFleetHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Compute fleet aggregates from real data
-	var totalScore float64
-	healthy, degraded, critical := 0, 0, 0
-	var topHealthy, bottomDead []map[string]any
-
-	type scored struct {
-		score float64
-		comp  json.RawMessage
-	}
-	var allScores []scored
-	for _, sc := range scores {
-		totalScore += sc.Score
-		allScores = append(allScores, scored{score: sc.Score, comp: sc.Components})
-		switch sc.Status {
-		case "healthy":
-			healthy++
-		case "degraded":
-			degraded++
-		case "critical":
-			critical++
-		}
-	}
-
-	avgScore := 0.0
-	if len(allScores) > 0 {
-		avgScore = totalScore / float64(len(allScores))
-	}
+	const topN, bottomN = 10, 10
+	avgScore, medianScore, healthy, degraded, critical, topHealthy, bottomDead := fleetStats(scores, topN, bottomN)
 
 	writeJSON(w, 200, map[string]any{
 		"average_score":  avgScore,
-		"median_score":   avgScore,
+		"median_score":   medianScore,
 		"healthy_count":  healthy,
 		"degraded_count": degraded,
 		"critical_count": critical,
@@ -111,6 +87,72 @@ func (s *Server) apiFleetHealth(w http.ResponseWriter, r *http.Request) {
 		"trend":          []any{},
 		"total_devices":  len(scores),
 	})
+}
+
+// fleetStats computes the fleet aggregates from one snapshot. Kept pure so the
+// statistics can be unit tested without a database.
+func fleetStats(scores []store.HealthScore, topN, bottomN int) (avg, median float64, healthy, degraded, critical int, top, bottom []map[string]any) {
+	values := make([]float64, 0, len(scores))
+	for _, sc := range scores {
+		values = append(values, sc.Score)
+		switch sc.Status {
+		case "healthy":
+			healthy++
+		case "degraded":
+			degraded++
+		case "critical":
+			critical++
+		}
+	}
+	if len(values) > 0 {
+		var total float64
+		for _, v := range values {
+			total += v
+		}
+		avg = total / float64(len(values))
+		ordered := append([]float64(nil), values...)
+		sort.Float64s(ordered)
+		mid := len(ordered) / 2
+		if len(ordered)%2 == 0 {
+			median = (ordered[mid-1] + ordered[mid]) / 2
+		} else {
+			median = ordered[mid]
+		}
+	}
+
+	ranked := append([]store.HealthScore(nil), scores...)
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Score > ranked[j].Score })
+	top = make([]map[string]any, 0, topN)
+	for _, sc := range ranked {
+		if sc.Status == "healthy" && len(top) < topN {
+			top = append(top, healthScoreJSON(sc))
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].Score < ranked[j].Score })
+	bottom = make([]map[string]any, 0, bottomN)
+	for _, sc := range ranked {
+		if (sc.Status == "critical" || sc.Status == "degraded") && len(bottom) < bottomN {
+			bottom = append(bottom, healthScoreJSON(sc))
+		}
+	}
+	return avg, median, healthy, degraded, critical, top, bottom
+}
+
+func healthScoreJSON(sc store.HealthScore) map[string]any {
+	var components map[string]any
+	if sc.Components != nil {
+		_ = json.Unmarshal(sc.Components, &components)
+	}
+	if components == nil {
+		components = map[string]any{}
+	}
+	return map[string]any{
+		"device_id":  sc.DeviceID,
+		"score":      sc.Score,
+		"status":     sc.Status,
+		"components": components,
+		"updated_at": sc.Updated.Format(time.RFC3339),
+	}
 }
 
 // apiFleetHealthDevice handles GET /api/fleet/health/devices/{id}
@@ -128,8 +170,13 @@ func (s *Server) apiFleetHealthDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Try to find existing health score
-	scores, _ := s.Store.ListHealthScores(r.Context(), p.ID, 1)
+	// Look through the whole project snapshot. Limiting the query to 1 row
+	// meant only the single highest-scoring device could ever be found.
+	scores, err := s.Store.ListHealthScores(r.Context(), p.ID, 200)
+	if err != nil {
+		writeErr(w, 500, "internal", err.Error(), true)
+		return
+	}
 	for _, sc := range scores {
 		if sc.DeviceID == deviceID {
 			var components map[string]any
@@ -176,20 +223,114 @@ func (s *Server) apiDeviceDNA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no_project", err.Error(), false)
 		return
 	}
-
+	records, err := s.Store.ListDeviceDNAs(r.Context(), p.ID, 200)
+	if err != nil {
+		writeErr(w, 500, "internal", err.Error(), true)
+		return
+	}
+	items := make([]map[string]any, 0, len(records))
+	for _, d := range records {
+		items = append(items, map[string]any{
+			"device_id":      d.DeviceID,
+			"fingerprint":    d.Fingerprint,
+			"mcu_uuid":       d.MCUUID,
+			"boot_avg":       d.BootAvg,
+			"boot_stddev":    d.BootStddev,
+			"clock_freq_mhz": d.ClockFreqMHz,
+			"flash_wear_pct": d.FlashWearPct,
+			"bootloader_sig": d.BootloaderSig,
+			"updated_at":     d.Updated.Format(time.RFC3339),
+		})
+	}
 	writeJSON(w, 200, map[string]any{
-		"items":   []any{},
+		"items":   items,
 		"project": p.ID.String(),
-		"total":   0,
-		"message": "Device DNA requires LS_ENABLE_DNA=1 in Latch build config",
+		"total":   len(items),
 	})
 }
 
-// apiDeviceDNAClones handles GET /api/devices/dna/clones
+// apiDeviceDNAClones handles GET /api/devices/dna/clones.
+// Clone detection here is an explicit, conservative exact-identifier match on
+// stored DNA records — not the statistical fingerprint model from internal/dna.
+// The response names the method so callers cannot mistake it for full DNA
+// similarity analysis.
 func (s *Server) apiDeviceDNAClones(w http.ResponseWriter, r *http.Request) {
+	p, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "no_project", err.Error(), false)
+		return
+	}
+	records, err := s.Store.ListDeviceDNAs(r.Context(), p.ID, 200)
+	if err != nil {
+		writeErr(w, 500, "internal", err.Error(), true)
+		return
+	}
+	byMCU := map[string][]string{}
+	byFingerprint := map[string][]string{}
+	for _, d := range records {
+		if d.MCUUID != "" {
+			byMCU[d.MCUUID] = append(byMCU[d.MCUUID], d.DeviceID)
+		}
+		if d.Fingerprint != "" {
+			byFingerprint[d.Fingerprint] = append(byFingerprint[d.Fingerprint], d.DeviceID)
+		}
+	}
+	items := make([]map[string]any, 0)
+	seen := map[string]bool{}
+	for key, ids := range byMCU {
+		if len(ids) < 2 {
+			continue
+		}
+		sort.Strings(ids)
+		for i := 0; i < len(ids); i++ {
+			for j := i + 1; j < len(ids); j++ {
+				k := ids[i] + "|" + ids[j]
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				items = append(items, map[string]any{
+					"device_1_id": ids[i], "device_2_id": ids[j],
+					"similarity": 1.0, "match": true,
+					"reasons": []string{"identical mcu_uuid"},
+					"key":     key,
+				})
+			}
+		}
+	}
+	for key, ids := range byFingerprint {
+		if len(ids) < 2 {
+			continue
+		}
+		sort.Strings(ids)
+		for i := 0; i < len(ids); i++ {
+			for j := i + 1; j < len(ids); j++ {
+				k := ids[i] + "|" + ids[j]
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				items = append(items, map[string]any{
+					"device_1_id": ids[i], "device_2_id": ids[j],
+					"similarity": 1.0, "match": true,
+					"reasons": []string{"identical fingerprint"},
+					"key":     key,
+				})
+			}
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i]["device_1_id"].(string), items[j]["device_1_id"].(string)
+		if a == b {
+			return items[i]["device_2_id"].(string) < items[j]["device_2_id"].(string)
+		}
+		return a < b
+	})
 	writeJSON(w, 200, map[string]any{
-		"items":     []any{},
-		"threshold": 0.95,
+		"items":                items,
+		"threshold":            1.0,
+		"method":               "exact-identifier-match",
+		"statistical_analysis": false,
 	})
 }
 
@@ -213,29 +354,22 @@ func (s *Server) apiChaosInject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Simulate injection result when no real adapter is available.
-	// In production with an adapter, this would dispatch through the
-	// ChaosAdapter and return a real capture result.
+	// No real ChaosAdapter is wired into the HTTP API, so every result here
+	// is explicitly a simulation. Never report "success"/"captured" as if a
+	// physical fault had been injected and observed.
 	captured := false
-	status := "simulated"
 	durationMs := 0
-	if body.Injection == "hardfault" {
-		captured = true
-		status = "success"
-		durationMs = 12
-	} else if body.Injection == "watchdog" {
-		captured = true
-		status = "success"
-		durationMs = 8
-	} else if body.Injection == "brownout" {
-		captured = false
-		status = "timeout"
+	switch body.Injection {
+	case "hardfault":
+		captured, durationMs = true, 12
+	case "watchdog":
+		captured, durationMs = true, 8
+	case "brownout":
 		durationMs = s.Cfg.ChaosTimeout
-	} else {
-		captured = true
-		status = "success"
-		durationMs = 5
+	default:
+		captured, durationMs = true, 5
 	}
+	status := "simulated"
 
 	result, err := s.Store.CreateChaosResult(r.Context(), body.DeviceID, body.Injection, status,
 		json.RawMessage(fmt.Sprintf(`{"captured":%v,"duration_ms":%d}`, captured, durationMs)),
@@ -250,6 +384,7 @@ func (s *Server) apiChaosInject(w http.ResponseWriter, r *http.Request) {
 		"type":        body.Injection,
 		"device_id":   body.DeviceID,
 		"status":      status,
+		"simulated":   true,
 		"captured":    captured,
 		"duration_ms": durationMs,
 		"timestamp":   result.Timestamp.Format(time.RFC3339),
@@ -264,11 +399,13 @@ func (s *Server) apiChaosStatus(w http.ResponseWriter, r *http.Request) {
 		total = len(results)
 	}
 	writeJSON(w, 200, map[string]any{
-		"enabled": s.isChaosEnabled(),
-		"adapter": s.Cfg.ChaosAdapter,
-		"types":   []string{"hardfault", "watchdog", "brownout", "corrupt-stack", "nested-fault", "interrupted-flash"},
-		"total":   total,
-		"timeout": s.Cfg.ChaosTimeout,
+		"enabled":   s.isChaosEnabled(),
+		"adapter":   s.Cfg.ChaosAdapter,
+		"mode":      "simulated",
+		"simulated": true,
+		"types":     []string{"hardfault", "watchdog", "brownout", "corrupt-stack", "nested-fault", "interrupted-flash"},
+		"total":     total,
+		"timeout":   s.Cfg.ChaosTimeout,
 	})
 }
 

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -77,14 +78,14 @@ type Config struct {
 	OIDCRedirectURL  string
 
 	// Security / enterprise flags
-	AllowPublicRegister bool   // TRACE_ALLOW_PUBLIC_REGISTER (default false)
-	OIDCAutoJoin        bool   // TRACE_OIDC_AUTO_JOIN first org as developer (default false)
-	SAMLInsecure        bool   // TRACE_SAML_INSECURE allow unsigned ACS (default false)
-	TrustedProxies      string // TRACE_TRUSTED_PROXIES comma-separated CIDRs/IPs
-	SecretsKey          string // TRACE_SECRETS_KEY 32-byte base64/hex for AES-GCM secret at rest
+	AllowPublicRegister bool          // TRACE_ALLOW_PUBLIC_REGISTER (default false)
+	OIDCAutoJoin        bool          // TRACE_OIDC_AUTO_JOIN first org as developer (default false)
+	SAMLInsecure        bool          // TRACE_SAML_INSECURE allow unsigned ACS (default false)
+	TrustedProxies      string        // TRACE_TRUSTED_PROXIES comma-separated CIDRs/IPs
+	SecretsKey          string        // TRACE_SECRETS_KEY 32-byte base64/hex for AES-GCM secret at rest
 	CookieSecure        bool          // TRACE_COOKIE_SECURE (default true when PublicURL is https)
-	SessionIdleTimeout time.Duration // TRACE_SESSION_IDLE_TIMEOUT (default 24h; 0 disables idle expiry)
-	ShutdownTimeoutSec  int    // TRACE_SHUTDOWN_TIMEOUT_SEC (default 10)
+	SessionIdleTimeout  time.Duration // TRACE_SESSION_IDLE_TIMEOUT (default 24h; 0 disables idle expiry)
+	ShutdownTimeoutSec  int           // TRACE_SHUTDOWN_TIMEOUT_SEC (default 10)
 	AppVersion          string
 
 	// --- Feature flags ---
@@ -266,12 +267,27 @@ type ValidationWarning struct {
 func (c Config) ValidateProduction() ([]ValidationWarning, error) {
 	var warnings []ValidationWarning
 
-	if env("TRACE_ENV", "") != "production" && env("TRACE_ENV", "") != "prod" {
+	traceEnv := strings.ToLower(strings.TrimSpace(env("TRACE_ENV", "")))
+	isProd := traceEnv == "production" || traceEnv == "prod"
+
+	// Managed/Enterprise deployments are production environments even when the
+	// operator forgot to set TRACE_ENV. Fail closed at startup instead of
+	// silently running unlocked.
+	if c.IsEnterprise() && !isProd {
+		return warnings, fmt.Errorf("managed/enterprise deployment requires TRACE_ENV=production (got %q)", traceEnv)
+	}
+	if !isProd {
 		return warnings, nil
 	}
 
 	if c.OpenUI && !c.IsLocal() {
-		return warnings, fmt.Errorf("TRACE_OPEN_UI must be false in production")
+		if !isLoopbackListen(c.Listen) {
+			return warnings, fmt.Errorf("TRACE_OPEN_UI outside local mode requires a loopback TRACE_LISTEN (e.g. 127.0.0.1:8080)")
+		}
+		warnings = append(warnings, ValidationWarning{
+			Field: "OpenUI",
+			Msg:   "TRACE_OPEN_UI=true — API access without authentication is limited to loopback clients",
+		})
 	}
 	if c.AdminPassword == "admin" || c.AdminPassword == "password" {
 		return warnings, fmt.Errorf("insecure TRACE_ADMIN_PASSWORD in production")
@@ -314,6 +330,12 @@ func (c Config) ValidateProduction() ([]ValidationWarning, error) {
 			}
 		}
 	}
+	// Managed/Enterprise deployments always encrypt secrets at rest. An empty
+	// key must be a startup failure, not a silent fallback to plaintext.
+	if c.IsEnterprise() && c.SecretsKey == "" {
+		return warnings, fmt.Errorf("managed/enterprise deployment requires TRACE_SECRETS_KEY (generate with: openssl rand -hex 32)")
+	}
+
 	// Reject placeholder JWT / bootstrap secrets in production
 	if c.SecretsKey != "" || true {
 		placeholderChecks := map[string]string{
@@ -340,6 +362,21 @@ func (c Config) ValidateProduction() ([]ValidationWarning, error) {
 	}
 
 	return warnings, nil
+}
+
+// isLoopbackListen reports whether a listen address is bound to loopback only.
+// Used to keep the OpenUI escape hatch off the network.
+func isLoopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		// Bare ":8080" splits to an empty host, which binds all interfaces.
+		host = strings.TrimSpace(listen)
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // decodeSecretsKey decodes a hex or base64-encoded secrets key to bytes.

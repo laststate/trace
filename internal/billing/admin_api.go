@@ -67,9 +67,10 @@ type ApplyEntitlementsResponse struct {
 // ApplyEntitlementsStore is the slice of *store.Store used by the handler. We
 // keep it minimal so unit tests can stub it.
 type ApplyEntitlementsStore interface {
-	GetOrgSubscription(ctx context.Context, orgID uuid.UUID) (store.OrgSubscription, error)
-	SetOrgSubscription(ctx context.Context, sub store.OrgSubscription, actor, reason string) (store.OrgSubscription, error)
-	RecordEntitlementEvent(ctx context.Context, orgID uuid.UUID, billingEventID, tier, status string, graceEndsAt *time.Time, actor string, payload json.RawMessage) (bool, error)
+	// ApplyEntitlementsAtomically records the idempotency marker and updates
+	// the subscription in one transaction. Keeping both in the same interface
+	// makes it impossible for a caller to use a non-atomic two-step path.
+	ApplyEntitlementsAtomically(ctx context.Context, orgID uuid.UUID, billingEventID, tier, status string, graceEndsAt *time.Time, customerRef, subscriptionRef, actor, reason string, payload json.RawMessage) (store.OrgSubscription, bool, error)
 }
 
 // ApplyEntitlements validates the request against the store and applies it.
@@ -93,46 +94,23 @@ func ApplyEntitlements(ctx context.Context, st ApplyEntitlementsStore, orgID uui
 		return ApplyEntitlementsResponse{}, fmt.Errorf("billing: unknown subscription_status %q", req.SubscriptionStatus)
 	}
 
-	prev, err := st.GetOrgSubscription(ctx, orgID)
-	if err != nil {
-		return ApplyEntitlementsResponse{}, err
-	}
 	payload, _ := json.Marshal(req)
-	inserted, err := st.RecordEntitlementEvent(ctx, orgID, req.BillingEventID, req.PlanTier, req.SubscriptionStatus, req.GracePeriodEndsAt, "billing-service", payload)
-	if err != nil {
-		return ApplyEntitlementsResponse{}, err
-	}
-	if !inserted {
-		// Duplicate billing_event_id for this org — return the current state so
-		// the billing service can reconcile without re-triggering side effects.
-		return ApplyEntitlementsResponse{
-			OrganizationID:      orgID,
-			PlanTier:            prev.PlanTier,
-			SubscriptionStatus:  prev.SubscriptionStatus,
-			GracePeriodEndsAt:   prev.GracePeriodEndsAt,
-			AppliedAt:           time.Now().UTC(),
-			IdempotentDuplicate: true,
-		}, nil
-	}
-
-	sub := store.OrgSubscription{
-		OrganizationID:         orgID,
-		PlanTier:               req.PlanTier,
-		SubscriptionStatus:     req.SubscriptionStatus,
-		GracePeriodEndsAt:      req.GracePeriodEndsAt,
-		BillingCustomerRef:     req.BillingCustomerRef,
-		BillingSubscriptionRef: req.BillingSubscriptionRef,
-	}
-	out, err := st.SetOrgSubscription(ctx, sub, "billing-service", req.Reason)
+	// The event marker and the subscription state are committed together: a
+	// crash or a concurrent retry can never leave one applied without the
+	// other.
+	out, inserted, err := st.ApplyEntitlementsAtomically(ctx, orgID,
+		req.BillingEventID, req.PlanTier, req.SubscriptionStatus, req.GracePeriodEndsAt,
+		req.BillingCustomerRef, req.BillingSubscriptionRef, "billing-service", req.Reason, payload)
 	if err != nil {
 		return ApplyEntitlementsResponse{}, err
 	}
 	return ApplyEntitlementsResponse{
-		OrganizationID:     out.OrganizationID,
-		PlanTier:           out.PlanTier,
-		SubscriptionStatus: out.SubscriptionStatus,
-		GracePeriodEndsAt:  out.GracePeriodEndsAt,
-		AppliedAt:          time.Now().UTC(),
+		OrganizationID:      out.OrganizationID,
+		PlanTier:            out.PlanTier,
+		SubscriptionStatus:  out.SubscriptionStatus,
+		GracePeriodEndsAt:   out.GracePeriodEndsAt,
+		AppliedAt:           time.Now().UTC(),
+		IdempotentDuplicate: !inserted,
 	}, nil
 }
 

@@ -46,6 +46,19 @@ func (s *Server) activeTenant(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "tenant_forbidden", "not a member of requested organization", false)
 			return
 		}
+		// The session role belongs to the org the user logged into. With
+		// X-Org-ID the active org changes, so downstream checks need the role
+		// in the target org instead. Membership is already verified above;
+		// fail closed if the role cannot be resolved.
+		if tenant.OrgID != sess.OrganizationID {
+			role, err := s.resolver().OrgRole(r.Context(), sess.UserID, tenant.OrgID)
+			if err != nil || role == "" {
+				writeErr(w, http.StatusForbidden, "tenant_forbidden", "could not resolve role in requested organization", false)
+				return
+			}
+			sess.OrganizationID = tenant.OrgID
+			sess.Role = role
+		}
 		next.ServeHTTP(w, withSessionAndOrg(r, sess, tenant))
 	})
 }
@@ -58,7 +71,7 @@ func (s *Server) checkOrgMatch(r *http.Request, orgID uuid.UUID) error {
 	if orgID == uuid.Nil {
 		return store.ErrNotFound
 	}
-	if s.Cfg.OpenUI {
+	if s.Cfg.OpenUI && s.openUIAllowed(r) {
 		return nil
 	}
 	tenant, ok := orgFrom(r)

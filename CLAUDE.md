@@ -1,5 +1,9 @@
 # Claude Code context for Trace
 
+> Tool-specific entry point only. The canonical, tool-neutral engineering and
+> safety guide is [AGENT.md](AGENT.md); read it in full before editing. Scoped
+> rules in `AGENTS.md` take precedence where more specific.
+
 Trace is a self-hosted crash analytics and observability backend written in Go.
 It ingests LEP-encoded device crashes via Relay, runs analysis pipelines, and
 exposes results through a web UI and REST API.
@@ -19,7 +23,7 @@ exposes results through a web UI and REST API.
 
 ## Conventions
 
-- Structured logging with `go.uber.org/zap`
+- Structured logging with the standard library `log/slog`
 - Context-first API design
 - Interfaces for testability (store, queue, provider)
 - Migration files in `internal/db/migrations/`

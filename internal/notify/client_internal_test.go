@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+// every HTTP notification channel must share the hardened transport
+// (safe dialer + redirect revalidation), not a plain http.Client.
+func TestHTTPClientIsHardened(t *testing.T) {
+	tr, ok := httpClient.Transport.(*http.Transport)
+	if !ok || tr.DialContext == nil {
+		t.Fatalf("notification client is not using the SSRF-safe transport: %T", httpClient.Transport)
+	}
+	if httpClient.CheckRedirect == nil {
+		t.Fatal("notification client has no redirect validation")
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
