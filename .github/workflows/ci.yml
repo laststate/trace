@@ -71,9 +71,10 @@ jobs:
           TRACE_BOOTSTRAP: "true"
           TRACE_OPEN_UI: "false"
           TRACE_ENV: "production"
-          # CI-only key. Production keys come from the deploy secret store.
-          TRACE_SECRETS_KEY: "a1b2c3d4e5f60718293a4b5c6d7e8f900102030405060708090a0b0c0d0e0f"
         run: |
+          # Generate a throwaway CI key; production keys come from the deploy
+          # secret store, never from the workflow file.
+          export TRACE_SECRETS_KEY=$(openssl rand -hex 32)
           set -euo pipefail
           # Create isolated database via the service container
           docker run --rm --network host -e PGPASSWORD=trace postgres:16-alpine \
