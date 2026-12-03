@@ -1193,6 +1193,44 @@ type AnomalyEvent struct {
 	Timestamp    time.Time `json:"timestamp"`
 }
 
+// AnomalyThreshold mirrors anomaly.Threshold without importing the anomaly
+// package into store.
+type AnomalyThreshold struct {
+	Metric    string
+	Min       float64
+	Max       float64
+	Enabled   bool
+	AlertOnce bool
+}
+
+// ListAnomalyThresholds returns persisted anomaly thresholds keyed by metric.
+func (s *Store) ListAnomalyThresholds(ctx context.Context) ([]AnomalyThreshold, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT metric, min_value, max_value, enabled, alert_once FROM anomaly_thresholds`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AnomalyThreshold
+	for rows.Next() {
+		var t AnomalyThreshold
+		if err := rows.Scan(&t.Metric, &t.Min, &t.Max, &t.Enabled, &t.AlertOnce); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// UpsertAnomalyThreshold persists one metric threshold.
+func (s *Store) UpsertAnomalyThreshold(ctx context.Context, metric string, min, max float64, enabled, alertOnce bool) error {
+	_, err := s.Pool.Exec(ctx, `
+INSERT INTO anomaly_thresholds(metric, min_value, max_value, enabled, alert_once, updated_at)
+VALUES($1,$2,$3,$4,$5, now())
+ON CONFLICT (metric) DO UPDATE SET min_value=EXCLUDED.min_value, max_value=EXCLUDED.max_value, enabled=EXCLUDED.enabled, alert_once=EXCLUDED.alert_once, updated_at=now()`,
+		metric, min, max, enabled, alertOnce)
+	return err
+}
+
 // ListAnomalyEvents returns anomaly events for a project, ordered by timestamp descending.
 func (s *Store) ListAnomalyEvents(ctx context.Context, projectID uuid.UUID, limit int) ([]AnomalyEvent, error) {
 	if limit <= 0 || limit > 200 {

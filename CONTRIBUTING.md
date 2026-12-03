@@ -75,4 +75,7 @@ See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## License
 
-See [LICENSE](LICENSE)
+See [LICENSE](LICENSE). Commercial Trace licensing summary is in
+[COMMERCIAL_LICENSE](COMMERCIAL_LICENSE); repository matrix in
+[LICENSING.md](LICENSING.md). The commercial file is not legal advice; binding
+terms are the signed Order Form + Commercial License Agreement.

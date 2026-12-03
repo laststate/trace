@@ -512,11 +512,29 @@ func defaultAnomalyThresholds() map[string]anomaly.Threshold {
 
 // apiAnomalyThresholds handles GET /api/anomaly/thresholds
 func (s *Server) apiAnomalyThresholds(w http.ResponseWriter, r *http.Request) {
-	s.anomalyMu.Lock()
-	defer s.anomalyMu.Unlock()
 	out := defaultAnomalyThresholds()
-	for k, v := range s.anomalyThresholds {
-		out[k] = v
+	// Persisted values win and survive restarts / are shared with workers.
+	if s.Store != nil {
+		persisted, err := s.Store.ListAnomalyThresholds(r.Context())
+		if err != nil {
+			writeErr(w, 500, "internal", err.Error(), true)
+			return
+		}
+		for _, p := range persisted {
+			out[p.Metric] = anomaly.Threshold{
+				Metric:    anomaly.MetricType(p.Metric),
+				Min:       p.Min,
+				Max:       p.Max,
+				Enabled:   p.Enabled,
+				AlertOnce: p.AlertOnce,
+			}
+		}
+	} else {
+		s.anomalyMu.Lock()
+		for k, v := range s.anomalyThresholds {
+			out[k] = v
+		}
+		s.anomalyMu.Unlock()
 	}
 	writeJSON(w, 200, out)
 }
@@ -538,27 +556,50 @@ func (s *Server) apiAnomalySetThreshold(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	key := string(body.Metric)
-	s.anomalyMu.Lock()
-	if s.anomalyThresholds == nil {
-		s.anomalyThresholds = map[string]anomaly.Threshold{}
-	}
+
 	// Preserve unspecified fields from the existing/default threshold.
-	prev := s.anomalyThresholds[key]
-	if prev.Metric == "" {
-		if d, ok := defaultAnomalyThresholds()[key]; ok {
-			prev = d
-		} else {
-			prev = anomaly.Threshold{Metric: body.Metric, Enabled: true}
-		}
+	prev := anomaly.Threshold{Metric: body.Metric, Enabled: true}
+	if d, ok := defaultAnomalyThresholds()[key]; ok {
+		prev = d
 	}
+	if s.Store != nil {
+		if persisted, err := s.Store.ListAnomalyThresholds(r.Context()); err == nil {
+			for _, p := range persisted {
+				if p.Metric == key {
+					prev = anomaly.Threshold{Metric: body.Metric, Min: p.Min, Max: p.Max, Enabled: p.Enabled, AlertOnce: p.AlertOnce}
+				}
+			}
+		}
+	} else {
+		s.anomalyMu.Lock()
+		if s.anomalyThresholds != nil {
+			if p, ok := s.anomalyThresholds[key]; ok {
+				prev = p
+			}
+		}
+		s.anomalyMu.Unlock()
+	}
+
 	updated := prev
 	updated.Metric = body.Metric
 	updated.Min = body.Min
 	updated.Max = body.Max
 	updated.Enabled = body.Enabled
 	updated.AlertOnce = body.AlertOnce
-	s.anomalyThresholds[key] = updated
-	s.anomalyMu.Unlock()
+
+	if s.Store != nil {
+		if err := s.Store.UpsertAnomalyThreshold(r.Context(), key, updated.Min, updated.Max, updated.Enabled, updated.AlertOnce); err != nil {
+			writeErr(w, 500, "internal", err.Error(), true)
+			return
+		}
+	} else {
+		s.anomalyMu.Lock()
+		if s.anomalyThresholds == nil {
+			s.anomalyThresholds = map[string]anomaly.Threshold{}
+		}
+		s.anomalyThresholds[key] = updated
+		s.anomalyMu.Unlock()
+	}
 	writeJSON(w, 200, updated)
 }
 
