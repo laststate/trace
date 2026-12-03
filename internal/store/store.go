@@ -1119,10 +1119,11 @@ func (s *Store) ListChaosResultsForProject(ctx context.Context, projectID uuid.U
 		limit = 50
 	}
 	rows, err := s.Pool.Query(ctx, `
-SELECT id,device_id,type,status,captured,duration,error,timestamp
+SELECT id, COALESCE(device_id::text, target, ''), injection_type, status, captured,
+       duration_seconds::bigint * 1000000000, error, started_at
 FROM chaos_injections
-WHERE ($1 = '00000000-0000-0000-0000-000000000000'::uuid OR captured->>'project_id' = $1::text)
-ORDER BY timestamp DESC LIMIT $2`, projectID, limit)
+WHERE ($1 = '00000000-0000-0000-0000-000000000000'::uuid OR project_id = $1 OR captured->>'project_id' = $1::text)
+ORDER BY started_at DESC LIMIT $2`, projectID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1138,7 +1139,10 @@ ORDER BY timestamp DESC LIMIT $2`, projectID, limit)
 	return out, rows.Err()
 }
 
-// CreateChaosResultForProject inserts a project-scoped chaos injection result.
+// CreateChaosResultForProject inserts a project-scoped chaos injection result
+// into the real `chaos_injections` schema (project_id, injection_type,
+// started_at, duration_seconds). The requested device id is recorded as target
+// because simulated injections need not reference a provisioned device UUID.
 func (s *Store) CreateChaosResultForProject(ctx context.Context, projectID uuid.UUID, deviceID, injType, status string, captured json.RawMessage, duration time.Duration, err string) (ChaosResult, error) {
 	if captured == nil {
 		captured = json.RawMessage(`{}`)
@@ -1150,7 +1154,15 @@ func (s *Store) CreateChaosResultForProject(ctx context.Context, projectID uuid.
 	}
 	obj["project_id"] = projectID.String()
 	tagged, _ := json.Marshal(obj)
-	return s.CreateChaosResult(ctx, deviceID, injType, status, tagged, duration, err)
+	var c ChaosResult
+	errInsert := s.Pool.QueryRow(ctx, `
+INSERT INTO chaos_injections(project_id, injection_type, status, captured, duration_seconds, error, target)
+VALUES($1,$2,$3,$4,$5,$6,$7)
+RETURNING id, '', injection_type, status, captured, duration_seconds::bigint * 1000000000, error, started_at`,
+		projectID, injType, status, tagged, int64(duration.Seconds()), err, deviceID).
+		Scan(&c.ID, &c.DeviceID, &c.Type, &c.Status, &c.Captured, &c.Duration, &c.Error, &c.Timestamp)
+	c.DeviceID = deviceID
+	return c, errInsert
 }
 
 // CreateChaosResult inserts a chaos injection result record.
