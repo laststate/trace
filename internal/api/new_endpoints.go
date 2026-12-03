@@ -513,7 +513,8 @@ func defaultAnomalyThresholds() map[string]anomaly.Threshold {
 // apiAnomalyThresholds handles GET /api/anomaly/thresholds
 func (s *Server) apiAnomalyThresholds(w http.ResponseWriter, r *http.Request) {
 	out := defaultAnomalyThresholds()
-	// Persisted values win and survive restarts / are shared with workers.
+	// Persisted values win and survive restarts. Worker sharing requires the
+	// worker to read the same `anomaly_thresholds` table.
 	if s.Store != nil {
 		persisted, err := s.Store.ListAnomalyThresholds(r.Context())
 		if err != nil {
