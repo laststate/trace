@@ -31,6 +31,10 @@ func (a *auditVerifyTestStore) UserIsMemberOfOrg(ctx context.Context, userID, or
 	return true, nil
 }
 
+func (a *auditVerifyTestStore) OrgRole(ctx context.Context, userID, orgID uuid.UUID) (string, error) {
+	return a.session.Role, nil
+}
+
 func (a *auditVerifyTestStore) TouchSession(ctx context.Context, sessionID uuid.UUID, ip, userAgent string) error {
 	return nil
 }

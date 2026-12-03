@@ -6,7 +6,7 @@ Thank you for your interest in contributing to the LastState Trace platform!
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.26+ (`go.mod` pins 1.26.11)
 - PostgreSQL 16+
 - Redis (for caching)
 - NATS (for messaging)

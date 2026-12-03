@@ -254,6 +254,62 @@ func TestValidateProduction_Valid(t *testing.T) {
 	}
 }
 
+// a managed/Enterprise deployment must fail startup when production
+// hardening is missing, even if the operator forgot TRACE_ENV.
+func TestValidateProduction_EnterpriseRequiresTraceEnv(t *testing.T) {
+	os.Unsetenv("TRACE_ENV")
+	defer os.Unsetenv("TRACE_ENV")
+	c := Config{
+		Deployment:    "enterprise",
+		AdminPassword: "secure_password",
+		SecretsKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	_, err := c.ValidateProduction()
+	if err == nil {
+		t.Error("enterprise without TRACE_ENV=production must fail")
+	}
+}
+
+func TestValidateProduction_EnterpriseRequiresSecretsKey(t *testing.T) {
+	os.Setenv("TRACE_ENV", "production")
+	defer os.Unsetenv("TRACE_ENV")
+	c := Config{Deployment: "enterprise", AdminPassword: "secure_password"}
+	_, err := c.ValidateProduction()
+	if err == nil {
+		t.Error("enterprise without TRACE_SECRETS_KEY must fail")
+	}
+}
+
+func TestValidateProduction_EnterpriseValid(t *testing.T) {
+	os.Setenv("TRACE_ENV", "production")
+	defer os.Unsetenv("TRACE_ENV")
+	c := Config{
+		Deployment:    "enterprise",
+		AdminPassword: "secure_password",
+		SecretsKey:    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	if _, err := c.ValidateProduction(); err != nil {
+		t.Fatalf("fully configured enterprise must start: %v", err)
+	}
+}
+
+func TestValidateProduction_OpenUIRequiresLoopbackListen(t *testing.T) {
+	os.Setenv("TRACE_ENV", "production")
+	defer os.Unsetenv("TRACE_ENV")
+	c := Config{
+		OpenUI:        true,
+		Listen:        ":8080",
+		AdminPassword: "secure_password",
+	}
+	if _, err := c.ValidateProduction(); err == nil {
+		t.Error("OpenUI bound to all interfaces must fail")
+	}
+	c.Listen = "127.0.0.1:8080"
+	if _, err := c.ValidateProduction(); err != nil {
+		t.Fatalf("OpenUI on loopback should be accepted: %v", err)
+	}
+}
+
 func TestValidateProduction_InsecureAdminPassword(t *testing.T) {
 	os.Setenv("TRACE_ENV", "production")
 	defer os.Unsetenv("TRACE_ENV")

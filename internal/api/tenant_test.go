@@ -18,6 +18,9 @@ type tenantTestStore struct {
 	session store.Session
 	member  bool
 	memErr  error
+	// orgRole is the role the user has in the X-Org-ID target organization.
+	// When empty, the session's role is used (keeps older tests intact).
+	orgRole string
 }
 
 func (t *tenantTestStore) AuthSession(ctx context.Context, secret string) (store.Session, error) {
@@ -32,6 +35,13 @@ func (t *tenantTestStore) UserIsMemberOfOrg(ctx context.Context, userID, orgID u
 		return false, t.memErr
 	}
 	return t.member, nil
+}
+
+func (t *tenantTestStore) OrgRole(ctx context.Context, userID, orgID uuid.UUID) (string, error) {
+	if t.orgRole != "" {
+		return t.orgRole, nil
+	}
+	return t.session.Role, nil
 }
 
 func (t *tenantTestStore) TouchSession(ctx context.Context, sessionID uuid.UUID, ip, userAgent string) error {
@@ -124,6 +134,49 @@ func TestActiveTenant_XOrgIDAcceptedIfMember(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, makeAuthRequest(http.MethodGet, "/api/me", map[string]string{"X-Org-ID": other.String()}))
 	if rr.Code != 200 {
+		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+// Regression: switching tenants via X-Org-ID must also switch the
+// authorization role. A user who is admin in org A but only a viewer in org B
+// must not keep the admin role when acting on org B.
+func TestActiveTenant_XOrgIDUsesTargetOrgRole(t *testing.T) {
+	primary := uuid.New()
+	other := uuid.New()
+	userID := uuid.New()
+	s := newServerWithResolver(&tenantTestStore{
+		session: store.Session{
+			UserID:         userID,
+			OrganizationID: primary,
+			Role:           "admin",
+		},
+		member:  true,
+		orgRole: "viewer", // role in the target org
+	})
+	h := s.activeTenant(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tenant, ok := orgFrom(r)
+		if !ok || tenant.OrgID != other {
+			t.Fatalf("expected tenant %s, got %+v", other, tenant)
+		}
+		sess, ok := sessionFrom(s, r)
+		if !ok {
+			t.Fatal("downstream session missing")
+		}
+		if sess.OrganizationID != other {
+			t.Fatalf("session org: got %s want %s", sess.OrganizationID, other)
+		}
+		if sess.Role != "viewer" {
+			t.Fatalf("session role: got %q want %q (stale admin role leaks across tenants)", sess.Role, "viewer")
+		}
+		if s.userHasRole(sess, "admin") {
+			t.Fatal("viewer in target org must not pass the admin check")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, makeAuthRequest(http.MethodGet, "/api/org-tokens", map[string]string{"X-Org-ID": other.String()}))
+	if rr.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/laststate/trace/internal/artifact"
 	"github.com/laststate/trace/internal/auth"
 	"github.com/laststate/trace/internal/batch"
+	"github.com/laststate/trace/internal/billing"
 	"github.com/laststate/trace/internal/config"
 	"github.com/laststate/trace/internal/lep"
 	"github.com/laststate/trace/internal/mailer"
@@ -50,6 +52,12 @@ type Server struct {
 	// without a live database.
 	testResolver sessionResolver
 
+	// Test hooks for the quota middleware: they let unit tests exercise the
+	// token-authenticated ingest path without a live database.
+	testIngestResolver   ingestTokenResolver
+	testBillingResolver  quotaBillingResolver
+	testEntitlementStore billing.ApplyEntitlementsStore
+
 	eventsOnce sync.Once
 	events     *EventBus
 }
@@ -74,6 +82,7 @@ type loginLockoutEntry struct {
 type sessionResolver interface {
 	AuthSession(ctx context.Context, secret string) (store.Session, error)
 	UserIsMemberOfOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error)
+	OrgRole(ctx context.Context, userID, orgID uuid.UUID) (string, error)
 	TouchSession(ctx context.Context, sessionID uuid.UUID, ip, userAgent string) error
 	RevokeSession(ctx context.Context, sessionID, userID uuid.UUID) error
 }
@@ -866,18 +875,28 @@ const (
 )
 
 // openUIEndpoints lists the API paths that remain accessible without
-// authentication when OpenUI is enabled. Only read-only overview/search
-// endpoints are whitelisted — sensitive data (issues, events, audit logs,
-// settings, tokens) requires authentication regardless of OpenUI.
+// authentication when OpenUI is enabled. It is intentionally a minimal
+// allowlist: event/query/artifact endpoints expose tenant data and MUST NOT be
+// public. Only coarse, read-only discovery endpoints are whitelisted.
 var openUIEndpoints = map[string]bool{
-	"/api/overview":     true,
-	"/api/search":       true,
-	"/api/query/events": true,
-	"/api/releases":     true,
-	"/api/events":       true,
-	"/api/artifacts":    true,
-	"/api/labels":       true,
-	"/api/boots":        true,
+	"/api/overview": true,
+	"/api/search":   true,
+}
+
+// openUIAllowed reports whether the unauthenticated OpenUI escape hatch may be
+// used for this request. In local deployment mode the operator is trusted. In
+// every other mode it is restricted to loopback clients so an operator who
+// enables TRACE_OPEN_UI cannot expose tenant APIs to the network by mistake.
+func (s *Server) openUIAllowed(r *http.Request) bool {
+	if s.Cfg.IsLocal() {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // requireUI enforces UI authentication and role-based access.
@@ -889,7 +908,7 @@ func (s *Server) requireUI(next http.HandlerFunc, minRole string) http.HandlerFu
 			next(w, r)
 			return
 		}
-		if s.Cfg.OpenUI && r.Method == http.MethodGet && openUIEndpoints[r.URL.Path] {
+		if s.Cfg.OpenUI && r.Method == http.MethodGet && openUIEndpoints[r.URL.Path] && s.openUIAllowed(r) {
 			next(w, r)
 			return
 		}

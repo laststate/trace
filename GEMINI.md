@@ -1,5 +1,9 @@
 # Gemini context for Trace
 
+> Tool-specific entry point only. The canonical, tool-neutral engineering and
+> safety guide is [AGENT.md](AGENT.md); read it in full before editing. Scoped
+> rules in `AGENTS.md` take precedence where more specific.
+
 Trace is a self-hosted crash analytics and observability backend written in Go.
 It ingests LEP-encoded device crashes via Relay, runs analysis pipelines, and
 exposes results through a web UI and REST API.
@@ -35,7 +39,7 @@ TRACE_MOCK=false go run ./cmd/trace
 ## Conventions
 
 - Go 1.26+
-- Structured logging with zap
+- Structured logging with the standard library `log/slog`
 - Interface-based design for testability
 - Migration files in `internal/db/migrations/`
 - All remote communication requires TLS

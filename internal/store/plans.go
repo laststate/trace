@@ -215,6 +215,87 @@ VALUES ($1, NULLIF($2,''), $3, $4, $5)`,
 	return sub, nil
 }
 
+// ApplyEntitlementsAtomically records an idempotent billing event AND updates
+// the organization's subscription in a single transaction. Previously
+// RecordEntitlementEvent and SetOrgSubscription committed separately: a crash
+// between them left the event marked as processed while the subscription was
+// stale, and a retry was silently treated as a duplicate.
+//
+// Returns the resulting subscription state and whether the event was newly
+// applied (false = duplicate, no state change).
+func (s *Store) ApplyEntitlementsAtomically(ctx context.Context, orgID uuid.UUID, billingEventID, tier, status string, graceEndsAt *time.Time, customerRef, subscriptionRef, actor, reason string, payload json.RawMessage) (OrgSubscription, bool, error) {
+	if payload == nil {
+		payload = json.RawMessage("{}")
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return OrgSubscription{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var prev OrgSubscription
+	if err := tx.QueryRow(ctx, `
+SELECT id, plan_tier, subscription_status, grace_period_ends_at, trial_ends_at,
+       COALESCE(billing_customer_ref,''), COALESCE(billing_subscription_ref,'')
+FROM organizations WHERE id=$1`, orgID).Scan(
+		&prev.OrganizationID, &prev.PlanTier, &prev.SubscriptionStatus,
+		&prev.GracePeriodEndsAt, &prev.TrialEndsAt,
+		&prev.BillingCustomerRef, &prev.BillingSubscriptionRef,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return OrgSubscription{}, false, ErrNotFound
+		}
+		return OrgSubscription{}, false, err
+	}
+
+	ct, err := tx.Exec(ctx, `
+INSERT INTO entitlement_events(organization_id, billing_event_id, plan_tier, subscription_status, grace_period_ends_at, actor, payload)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (organization_id, billing_event_id) DO NOTHING`,
+		orgID, billingEventID, tier, status, graceEndsAt, actor, payload)
+	if err != nil {
+		return OrgSubscription{}, false, err
+	}
+	if ct.RowsAffected() == 0 {
+		// Duplicate: nothing to update, commit the no-op and return current state.
+		if err := tx.Commit(ctx); err != nil {
+			return OrgSubscription{}, false, err
+		}
+		return prev, false, nil
+	}
+
+	if _, err := tx.Exec(ctx, `
+UPDATE organizations SET
+  plan_tier=$2,
+  subscription_status=$3,
+  grace_period_ends_at=$4,
+  trial_ends_at=$5,
+  billing_customer_ref=NULLIF($6,''),
+  billing_subscription_ref=NULLIF($7,'')
+WHERE id=$1`,
+		orgID, tier, status, graceEndsAt, prev.TrialEndsAt, customerRef, subscriptionRef); err != nil {
+		return OrgSubscription{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO plan_history(organization_id, from_tier, to_tier, reason, actor)
+VALUES ($1, NULLIF($2,''), $3, $4, $5)`,
+		orgID, prev.PlanTier, tier, reason, actor); err != nil {
+		return OrgSubscription{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OrgSubscription{}, false, err
+	}
+	return OrgSubscription{
+		OrganizationID:         orgID,
+		PlanTier:               tier,
+		SubscriptionStatus:     status,
+		GracePeriodEndsAt:      graceEndsAt,
+		TrialEndsAt:            prev.TrialEndsAt,
+		BillingCustomerRef:     customerRef,
+		BillingSubscriptionRef: subscriptionRef,
+	}, true, nil
+}
+
 // RecordEntitlementEvent persists an idempotent entitlement event from the
 // billing service. Returns true if the event was newly inserted, false if a
 // duplicate was silently ignored.
