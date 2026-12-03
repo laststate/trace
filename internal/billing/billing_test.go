@@ -2,6 +2,9 @@ package billing_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -292,6 +295,31 @@ func TestEntitlementRequestFromEvent(t *testing.T) {
 	evt.Data = map[string]any{"plan_tier": "pro"}
 	if _, ok := billing.EntitlementRequestFromEvent(evt); ok {
 		t.Fatal("event without billing_event_id must not apply entitlements")
+	}
+}
+
+func TestVerifyWebhookSignatureV2(t *testing.T) {
+	secret := "webhook-secret"
+	body := []byte(`{"id":"evt_1"}`)
+	now := time.Unix(1700000000, 0)
+	ts := "1700000000"
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + "\n" + string(body)))
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if err := billing.VerifyWebhookSignatureV2(secret, ts, body, sig, now); err != nil {
+		t.Fatalf("valid V2 signature rejected: %v", err)
+	}
+	// stale timestamp rejected
+	if err := billing.VerifyWebhookSignatureV2(secret, "1000000000", body, sig, now); err == nil {
+		t.Fatal("stale timestamp must be rejected")
+	}
+	// missing timestamp rejected
+	if err := billing.VerifyWebhookSignatureV2(secret, "", body, sig, now); err == nil {
+		t.Fatal("missing timestamp must be rejected")
+	}
+	// bad signature rejected
+	if err := billing.VerifyWebhookSignatureV2(secret, ts, body, "sha256=00", now); err == nil {
+		t.Fatal("bad signature must be rejected")
 	}
 }
 

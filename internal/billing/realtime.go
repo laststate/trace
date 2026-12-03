@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +74,41 @@ func VerifyWebhookSignature(secret string, rawBody []byte, got string) error {
 		return fmt.Errorf("billing: missing signature")
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(rawBody)
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(want), []byte(got)) {
+		return fmt.Errorf("billing: signature mismatch")
+	}
+	return nil
+}
+
+// DefaultWebhookClockSkew is the allowed timestamp drift for signed billing webhooks.
+const DefaultWebhookClockSkew = 5 * time.Minute
+
+// VerifyWebhookSignatureV2 verifies a timestamped signature:
+// sha256=<hex hmac(secret, timestamp + "\n" + raw-body)>. The timestamp is
+// rejected if it is missing, unparseable, or stale, so a captured request
+// cannot be replayed later. Idempotency on billing_event_id is still enforced.
+func VerifyWebhookSignatureV2(secret, timestamp string, rawBody []byte, got string, now time.Time) error {
+	if secret == "" {
+		return fmt.Errorf("billing: no webhook secret configured")
+	}
+	if got == "" {
+		return fmt.Errorf("billing: missing signature")
+	}
+	if timestamp == "" {
+		return fmt.Errorf("billing: missing timestamp")
+	}
+	stamp, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return fmt.Errorf("billing: bad timestamp")
+	}
+	if stamp > now.Unix()+int64(DefaultWebhookClockSkew.Seconds()) || stamp < now.Unix()-int64(DefaultWebhookClockSkew.Seconds()) {
+		return fmt.Errorf("billing: stale timestamp")
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte("\n"))
 	mac.Write(rawBody)
 	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(want), []byte(got)) {

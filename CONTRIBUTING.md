@@ -8,8 +8,7 @@ Thank you for your interest in contributing to the LastState Trace platform!
 
 - Go 1.26+ (`go.mod` pins 1.26.11)
 - PostgreSQL 16+
-- Redis (for caching)
-- NATS (for messaging)
+- (Optional) Redis / NATS only if you choose `TRACE_QUEUE=redis|nats`; the default queue is `postgres`
 
 ### Building
 
@@ -18,7 +17,7 @@ Thank you for your interest in contributing to the LastState Trace platform!
 go mod download
 
 # Build the binary
-go build -o bin/trace ./cmd/laststate
+go build -o bin/trace ./cmd/trace
 
 # Run tests
 go test ./...
@@ -31,13 +30,13 @@ go test -race ./...
 
 ```bash
 # Start dependencies
-docker-compose up -d
+docker compose up -d
 
 # Run migrations
-go run cmd/laststate/main.go --migrate
+go run ./cmd/trace --migrate
 
 # Start the server
-go run cmd/laststate/main.go
+go run ./cmd/trace
 ```
 
 ## Contributing Guidelines

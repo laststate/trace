@@ -82,6 +82,7 @@ func (s *Server) apiBillingTiers(w http.ResponseWriter, r *http.Request) {
 		"deployment":         s.Cfg.Deployment,
 		"billing_enabled":    !s.Cfg.IsLocal(),
 		"checkout_available": false,
+		"pricing_source":     "billing-service/docs/PRICING.md",
 	})
 }
 
@@ -179,7 +180,7 @@ func (s *Server) apiBillingPlans(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, 200, map[string]any{"plans": plans, "interval": "month", "deployment": s.Cfg.Deployment, "billing_enabled": !s.Cfg.IsLocal(), "checkout_available": false})
+	writeJSON(w, 200, map[string]any{"plans": plans, "interval": "month", "deployment": s.Cfg.Deployment, "billing_enabled": !s.Cfg.IsLocal(), "checkout_available": false, "pricing_source": "billing-service/docs/PRICING.md"})
 }
 
 // apiUsageMetrics returns current usage as a flat metrics list in the shape the

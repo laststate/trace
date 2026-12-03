@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/laststate/trace/internal/billing"
 )
@@ -34,7 +35,16 @@ func (s *Server) billingWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unreadable body"})
 		return
 	}
-	if err := billing.VerifyWebhookSignature(secret, raw, r.Header.Get("X-LastState-Signature")); err != nil {
+	sig := r.Header.Get("X-LastState-Signature")
+	// Prefer a timestamped signature when the producer supplies it, hardening
+	// against replay. Fall back to raw-body signing for older producers;
+	// idempotency on billing_event_id still prevents double-apply.
+	if ts := r.Header.Get("X-LastState-Timestamp"); ts != "" {
+		if err := billing.VerifyWebhookSignatureV2(secret, ts, raw, sig, time.Now()); err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid signature"})
+			return
+		}
+	} else if err := billing.VerifyWebhookSignature(secret, raw, sig); err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid signature"})
 		return
 	}

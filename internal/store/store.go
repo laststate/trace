@@ -1108,12 +1108,21 @@ type ChaosResult struct {
 
 // ListChaosResults returns chaos injection results, ordered by timestamp descending.
 func (s *Store) ListChaosResults(ctx context.Context, limit int) ([]ChaosResult, error) {
+	return s.ListChaosResultsForProject(ctx, uuid.Nil, limit)
+}
+
+// ListChaosResultsForProject returns chaos results scoped to one project.
+// Simulated injections are tagged with their project in captured JSON; legacy
+// rows created before scoping are not leaked to other projects.
+func (s *Store) ListChaosResultsForProject(ctx context.Context, projectID uuid.UUID, limit int) ([]ChaosResult, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	rows, err := s.Pool.Query(ctx, `
 SELECT id,device_id,type,status,captured,duration,error,timestamp
-FROM chaos_injections ORDER BY timestamp DESC LIMIT $1`, limit)
+FROM chaos_injections
+WHERE ($1 = '00000000-0000-0000-0000-000000000000'::uuid OR captured->>'project_id' = $1::text)
+ORDER BY timestamp DESC LIMIT $2`, projectID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1127,6 +1136,21 @@ FROM chaos_injections ORDER BY timestamp DESC LIMIT $1`, limit)
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// CreateChaosResultForProject inserts a project-scoped chaos injection result.
+func (s *Store) CreateChaosResultForProject(ctx context.Context, projectID uuid.UUID, deviceID, injType, status string, captured json.RawMessage, duration time.Duration, err string) (ChaosResult, error) {
+	if captured == nil {
+		captured = json.RawMessage(`{}`)
+	}
+	var obj map[string]any
+	_ = json.Unmarshal(captured, &obj)
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	obj["project_id"] = projectID.String()
+	tagged, _ := json.Marshal(obj)
+	return s.CreateChaosResult(ctx, deviceID, injType, status, tagged, duration, err)
 }
 
 // CreateChaosResult inserts a chaos injection result record.
@@ -1362,7 +1386,7 @@ type MemorialDevice struct {
 }
 
 // ListMemorialDevices returns anonymized device data for devices that have not been seen recently.
-func (s *Store) ListMemorialDevices(ctx context.Context, days int) ([]MemorialDevice, error) {
+func (s *Store) ListMemorialDevices(ctx context.Context, projectID uuid.UUID, days int) ([]MemorialDevice, error) {
 	if days <= 0 {
 		days = 30
 	}
@@ -1373,10 +1397,11 @@ SELECT devices.device_id, devices.product, devices.firmware_version, devices.bui
   COUNT(DISTINCT e.issue_id) AS unique_issues
 FROM devices
 LEFT JOIN events e ON e.device_id = devices.id
-WHERE devices.last_seen < now() - ($1 || ' days')::interval
+WHERE devices.project_id = $1
+  AND devices.last_seen < now() - ($2 || ' days')::interval
 GROUP BY devices.device_id, devices.product, devices.firmware_version, devices.build_id,
   devices.status, devices.first_seen, devices.last_seen
-ORDER BY devices.last_seen ASC`, days)
+ORDER BY devices.last_seen ASC`, projectID, days)
 	if err != nil {
 		return nil, err
 	}

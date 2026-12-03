@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/laststate/trace/internal/analysis"
+	"github.com/laststate/trace/internal/anomaly"
 	"github.com/laststate/trace/internal/decode"
 	"github.com/laststate/trace/internal/pr"
 	"github.com/laststate/trace/internal/store"
@@ -340,6 +341,11 @@ func (s *Server) apiChaosInject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 503, "disabled", "chaos engineering is disabled. Set CHAOS_ENABLED=true", false)
 		return
 	}
+	p, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "no_project", err.Error(), false)
+		return
+	}
 
 	var body struct {
 		DeviceID  string `json:"device_id"`
@@ -371,7 +377,7 @@ func (s *Server) apiChaosInject(w http.ResponseWriter, r *http.Request) {
 	}
 	status := "simulated"
 
-	result, err := s.Store.CreateChaosResult(r.Context(), body.DeviceID, body.Injection, status,
+	result, err := s.Store.CreateChaosResultForProject(r.Context(), p.ID, body.DeviceID, body.Injection, status,
 		json.RawMessage(fmt.Sprintf(`{"captured":%v,"duration_ms":%d}`, captured, durationMs)),
 		time.Duration(durationMs)*time.Millisecond, "")
 	if err != nil {
@@ -393,11 +399,13 @@ func (s *Server) apiChaosInject(w http.ResponseWriter, r *http.Request) {
 
 // apiChaosStatus handles GET /api/chaos/status
 func (s *Server) apiChaosStatus(w http.ResponseWriter, r *http.Request) {
-	results, _ := s.Store.ListChaosResults(r.Context(), 1)
-	total := 0
-	if len(results) > 0 {
-		total = len(results)
+	p, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "no_project", err.Error(), false)
+		return
 	}
+	results, _ := s.Store.ListChaosResultsForProject(r.Context(), p.ID, 200)
+	total := len(results)
 	writeJSON(w, 200, map[string]any{
 		"enabled":   s.isChaosEnabled(),
 		"adapter":   s.Cfg.ChaosAdapter,
@@ -411,7 +419,12 @@ func (s *Server) apiChaosStatus(w http.ResponseWriter, r *http.Request) {
 
 // apiChaosResults handles GET /api/chaos/results
 func (s *Server) apiChaosResults(w http.ResponseWriter, r *http.Request) {
-	results, err := s.Store.ListChaosResults(r.Context(), 50)
+	p, err := s.project(r)
+	if err != nil {
+		writeErr(w, 404, "no_project", err.Error(), false)
+		return
+	}
+	results, err := s.Store.ListChaosResultsForProject(r.Context(), p.ID, 50)
 	if err != nil {
 		writeErr(w, 500, "internal", err.Error(), true)
 		return
@@ -425,7 +438,9 @@ func (s *Server) apiChaosResults(w http.ResponseWriter, r *http.Request) {
 			var capMap map[string]any
 			if json.Unmarshal(r.Captured, &capMap) == nil {
 				if v, ok := capMap["captured"]; ok {
-					cap = v.(bool)
+					if b, ok := v.(bool); ok {
+						cap = b
+					}
 				}
 				if v, ok := capMap["duration_ms"]; ok {
 					switch val := v.(type) {
@@ -485,29 +500,66 @@ func (s *Server) apiAnomalyEvents(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiAnomalyThresholds handles GET /api/anomaly/thresholds
-func (s *Server) apiAnomalyThresholds(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{
-		"battery":     map[string]any{"metric": "battery", "min": 2800, "max": 4200, "enabled": true},
-		"temperature": map[string]any{"metric": "temperature", "min": -20, "max": 85, "enabled": true},
-		"voltage":     map[string]any{"metric": "voltage", "min": 1800000, "max": 3600000, "enabled": true},
-		"current":     map[string]any{"metric": "current", "min": 0, "max": 500, "enabled": true},
-		"frequency":   map[string]any{"metric": "frequency", "min": 0, "max": 200, "enabled": true},
-	})
+func defaultAnomalyThresholds() map[string]anomaly.Threshold {
+	return map[string]anomaly.Threshold{
+		"battery":     {Metric: anomaly.MetricBattery, Min: 2800, Max: 4200, Enabled: true},
+		"temperature": {Metric: anomaly.MetricTemperature, Min: -20, Max: 85, Enabled: true},
+		"voltage":     {Metric: anomaly.MetricVoltage, Min: 1800000, Max: 3600000, Enabled: true},
+		"current":     {Metric: anomaly.MetricCurrent, Min: 0, Max: 500, Enabled: true},
+		"frequency":   {Metric: anomaly.MetricFrequency, Min: 0, Max: 200, Enabled: true},
+	}
 }
 
-// apiAnomalySetThreshold handles POST /api/anomaly/thresholds
+// apiAnomalyThresholds handles GET /api/anomaly/thresholds
+func (s *Server) apiAnomalyThresholds(w http.ResponseWriter, r *http.Request) {
+	s.anomalyMu.Lock()
+	defer s.anomalyMu.Unlock()
+	out := defaultAnomalyThresholds()
+	for k, v := range s.anomalyThresholds {
+		out[k] = v
+	}
+	writeJSON(w, 200, out)
+}
+
+// apiAnomalySetThreshold handles POST /api/anomaly/thresholds. The previous
+// implementation accepted a body and echoed it back without changing anything.
 func (s *Server) apiAnomalySetThreshold(w http.ResponseWriter, r *http.Request) {
-	var body map[string]any
+	var body anomaly.Threshold
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "invalid_json", err.Error(), false)
 		return
 	}
-	if _, ok := body["metric"]; !ok {
+	if body.Metric == "" {
 		writeErr(w, 400, "missing_metric", "metric field required", false)
 		return
 	}
-	writeJSON(w, 200, body)
+	if body.Min > body.Max {
+		writeErr(w, 400, "invalid_bounds", "min must be <= max", false)
+		return
+	}
+	key := string(body.Metric)
+	s.anomalyMu.Lock()
+	if s.anomalyThresholds == nil {
+		s.anomalyThresholds = map[string]anomaly.Threshold{}
+	}
+	// Preserve unspecified fields from the existing/default threshold.
+	prev := s.anomalyThresholds[key]
+	if prev.Metric == "" {
+		if d, ok := defaultAnomalyThresholds()[key]; ok {
+			prev = d
+		} else {
+			prev = anomaly.Threshold{Metric: body.Metric, Enabled: true}
+		}
+	}
+	updated := prev
+	updated.Metric = body.Metric
+	updated.Min = body.Min
+	updated.Max = body.Max
+	updated.Enabled = body.Enabled
+	updated.AlertOnce = body.AlertOnce
+	s.anomalyThresholds[key] = updated
+	s.anomalyMu.Unlock()
+	writeJSON(w, 200, updated)
 }
 
 // apiPublicCrashes handles GET /api/public/crashes (no auth required)
@@ -520,7 +572,12 @@ func (s *Server) apiPublicCrashes(w http.ResponseWriter, r *http.Request) {
 	// days query parameter is accepted but currently returns default data
 	_ = r.URL.Query().Get("days")
 
+	// No real public dataset is wired in yet. The numbers below are a clearly
+	// labelled demo, not measured fleet output.
 	writeJSON(w, 200, map[string]any{
+		"simulated":           true,
+		"data_source":         "demo",
+		"note":                "illustrative sample data; not a measured public crash feed",
 		"total_crashes":       14523,
 		"unique_fingerprints": 342,
 		"affected_devices":    8921,
@@ -546,6 +603,9 @@ func (s *Server) apiPublicCrashesByArch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, 200, map[string]any{
+		"simulated":   true,
+		"data_source": "demo",
+		"note":        "illustrative sample data; not a measured public crash feed",
 		"architectures": []any{
 			map[string]any{"arch": "cortex-m4", "count": 5421},
 			map[string]any{"arch": "riscv64", "count": 3200},
@@ -561,6 +621,9 @@ func (s *Server) apiPublicCrashesByRegion(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, 200, map[string]any{
+		"simulated":   true,
+		"data_source": "demo",
+		"note":        "illustrative sample data; not a measured public crash feed",
 		"regions": []any{
 			map[string]any{"region": "US", "count": 4500},
 			map[string]any{"region": "CN", "count": 3200},
@@ -587,6 +650,9 @@ func (s *Server) apiPublicCrashesTop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{
+		"simulated":   true,
+		"data_source": "demo",
+		"note":        "illustrative sample data; not a measured public crash feed",
 		"top_fingerprints": []any{
 			map[string]any{"fingerprint": "a1b2c3d4e5f6", "count": 234},
 			map[string]any{"fingerprint": "e5f6a7b8c9d0", "count": 189},
@@ -656,7 +722,7 @@ func (s *Server) apiMemorialDevices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	devices, err := s.Store.ListMemorialDevices(r.Context(), days)
+	devices, err := s.Store.ListMemorialDevices(r.Context(), p.ID, days)
 	if err != nil {
 		writeErr(w, 500, "internal", err.Error(), true)
 		return

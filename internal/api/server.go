@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"sync"
 
+	"github.com/laststate/trace/internal/anomaly"
 	"github.com/laststate/trace/internal/artifact"
 	"github.com/laststate/trace/internal/auth"
 	"github.com/laststate/trace/internal/batch"
@@ -57,6 +58,10 @@ type Server struct {
 	testIngestResolver   ingestTokenResolver
 	testBillingResolver  quotaBillingResolver
 	testEntitlementStore billing.ApplyEntitlementsStore
+
+	// Anomaly threshold overrides set through the API.
+	anomalyMu         sync.Mutex
+	anomalyThresholds map[string]anomaly.Threshold
 
 	eventsOnce sync.Once
 	events     *EventBus
