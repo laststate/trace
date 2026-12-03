@@ -10,13 +10,13 @@
 | `protocol` | Apache-2.0 | Yes | Yes | Yes |
 | `relay` | Apache-2.0 | Yes | Yes | Yes |
 | `simulator` | Apache-2.0 | Yes | Yes | Yes |
-| `trace` `trace/LICENSE` | AGPL-3.0 | Yes, with network source offer | **No** — AGPL §13 triggered | No, without offer |
+| `trace` `LICENSE` | AGPL-3.0 | Yes, with network source offer | **No** — AGPL §13 triggered | No, without offer |
 | `billing-service` | Proprietary | Under LastState EULA | Via LastState only | No |
 | `website` | Proprietary | — | — | — |
 
 ## What AGPL-3.0 means for Trace
 
-From `trace/README.md:147` and `trace/LICENSE`:
+From `README.md:147` and `LICENSE`:
 
 * You may run a **modified** Trace internally and keep changes private (no distribution).
 * If you **offer Trace over a network** (SaaS, internal portal, managed offering), AGPL §13 requires you to offer **Corresponding Source** (including your modifications) to every network user under AGPL-3.0.
