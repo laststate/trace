@@ -38,6 +38,7 @@ jobs:
         with:
           results_file: results.sarif
           results_format: sarif
+          repo_token: ${{ secrets.GH_TOKEN }}
           # Publishing to the public Scorecard API is a human/org-gated step;
           # it requires `id-token: write` and repo visibility. Kept enabled in
           # scaffolding; cannot be earned from a local `--local` run.
