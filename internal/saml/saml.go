@@ -107,7 +107,7 @@ type Assertion struct {
 // unless the caller explicitly allows the insecure local-test path.
 type VerifyOpts struct {
 	CertPEM     string
-	AllowNoCert bool // local testing only; production config rejects this
+	AllowNoCert bool   // local testing only; production config rejects this
 	EntityID    string // expected Audience
 	ACSURL      string // expected Recipient/Destination
 	// Skew allows clock drift between SP and IdP.

@@ -1,0 +1,27 @@
+# gitleaks configuration. No real secrets; allowlist known false positives
+# (test fixtures, example env, generated web/dist, password blocklist words).
+title = "trace gitleaks config"
+
+[allowlist]
+  description = "Known non-secrets / test fixtures / generated artifacts"
+  # Paths are regexes matched against the file path.
+  paths = [
+    '''(?i)web/dist/.*''',
+    '''(?i)(^|/)dist/.*''',
+    '''(?i)(^|/)node_modules/.*''',
+    '''(?i).*_test\.go$''',
+    '''(?i).*\.test\.(ts|tsx|js|mjs)$''',
+    '''(?i)(^|/)\.env\.example$''',
+    '''(?i)(^|/)docs/.*''',
+  ]
+  # Non-secret string patterns to ignore.
+  regexes = [
+    '''(?i)password123456''',
+    '''(?i)password12345''',
+    '''(?i)password1234''',
+    '''(?i)qwerty123456''',
+    '''(?i)storageKey''',
+    '''(?i)SecretsKey:\s*"[^"]*"''',
+    '''(?i)key := "[^"]*"''',
+    '''(?i)auth,\s*''',
+  ]

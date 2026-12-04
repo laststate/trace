@@ -1,0 +1,8 @@
+# RFC 9116 security.txt
+Contact: https://github.com/laststate/trace/security/advisories/new
+Contact: mailto:security@laststate.dev
+Expires: 2027-12-04T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://github.com/laststate/trace/.well-known/security.txt
+Policy: https://github.com/laststate/trace/security/policy
+Acknowledgments: https://github.com/laststate/trace/security/advisories

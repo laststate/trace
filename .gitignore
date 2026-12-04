@@ -13,3 +13,5 @@ web/preview-shots/
 *.log
 /# migrations live under internal/db/migrations/ (embedded via go:embed)
 /migrations/
+# Generated web build output (not committed)
+web/dist/

@@ -5,12 +5,19 @@ on:
     branches: [main, master]
   pull_request:
 
+# Least privilege: read-only by default; individual jobs opt in only where
+# strictly required. Never use write-all / pull_request_target.
+permissions:
+  contents: read
+
 jobs:
   go:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine
+        # Pinned to an immutable digest (Scorecard Pinned-Dependencies).
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_USER: trace
           POSTGRES_PASSWORD: trace
@@ -22,8 +29,10 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0a12ed9d6a96ab950c8f026ed9f722fe0da7ef32 # v5.0.2
         with:
           # Single source of truth: go.mod (matches Dockerfile golang:1.26).
           # check-latest resolves the newest patch of that minor line, so CI
@@ -33,6 +42,8 @@ jobs:
           check-latest: true
       - name: Vet
         run: go vet ./...
+      - name: Format check
+        run: test -z "$(gofmt -l .)"
       - name: Protocol LEP goldens (vendored)
         run: go test ./internal/lep -run TestProtocolVectors -count=1 -v
       - name: Test
@@ -56,7 +67,7 @@ jobs:
         run: go build -o /tmp/trace ./cmd/trace
       - name: Build production image
         run: docker build --tag trace:ci .
-      - name: E2E ingest→process (in-process)
+      - name: E2E ingestprocess (in-process)
         env:
           TRACE_DATABASE_URL: postgres://trace:trace@localhost:5432/trace?sslmode=disable
         run: go test ./internal/worker -run 'TestProcess' -count=1 -timeout 120s -v
@@ -77,7 +88,8 @@ jobs:
           export TRACE_SECRETS_KEY=$(openssl rand -hex 32)
           set -euo pipefail
           # Create isolated database via the service container
-          docker run --rm --network host -e PGPASSWORD=trace postgres:16-alpine \
+          docker run --rm --network host -e PGPASSWORD=trace \
+            postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d \
             psql -h 127.0.0.1 -U trace -d postgres \
             -c "DROP DATABASE IF EXISTS trace_e2e;" \
             -c "CREATE DATABASE trace_e2e;"
@@ -119,17 +131,31 @@ jobs:
           if [ -f "${{ runner.temp }}/trace-e2e.log" ]; then tail -n 80 "${{ runner.temp }}/trace-e2e.log" || true; fi
       - name: govulncheck
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@ef4cb2f7cae47fe3e21fc596455f694951867b29 # v1.10.0
           govulncheck ./...
+      - name: SBOM (syft, SPDX-JSON)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: sbom-spdx-json
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@0a44ba7841725637a19e28fa30b79a866c81b0a6 # v4.0.4
         with:
           node-version: "20"
           cache: npm

@@ -1,11 +1,13 @@
-FROM node:20-bookworm AS webbuild
+# Web build stage (Node, pinned digest).
+FROM node:20-bookworm@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5 AS webbuild
 WORKDIR /web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.26-bookworm AS build
+# Go build stage (pinned digest).
+FROM golang:1.26-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
@@ -15,7 +17,8 @@ RUN CGO_ENABLED=0 go build -o /out/trace ./cmd/trace \
   && printf '0x%s\n' "$address" | go tool addr2line /out/trace \
     | grep -Eq 'cmd/trace/main\.go:[1-9][0-9]*'
 
-FROM debian:bookworm-slim
+# Runtime stage (pinned digest).
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates binutils \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd -r trace && useradd -r -g trace -d /app -s /usr/sbin/nologin trace \
