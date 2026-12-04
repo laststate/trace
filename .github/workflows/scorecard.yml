@@ -1,0 +1,56 @@
+name: Scorecard
+
+# OpenSSF Scorecard: supply-chain security posture. Runs on push to main,
+# on a schedule, and on demand. Pinned actions, read-only by default;
+# only the minimum job-level permissions for SARIF upload + OIDC publish.
+
+on:
+  push:
+    branches: [main, master]
+  schedule:
+    # Weekly, early Monday UTC.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Required to upload SARIF to the Security tab.
+      security-events: write
+      # Required to publish results to the public Scorecard API via OIDC.
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: Run Scorecard
+        id: scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Publishing to the public Scorecard API is a human/org-gated step;
+          # it requires `id-token: write` and repo visibility. Kept enabled in
+          # scaffolding; cannot be earned from a local `--local` run.
+          publish_results: true
+
+      - name: Upload Scorecard results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: scorecard-results
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        with:
+          sarif_file: results.sarif

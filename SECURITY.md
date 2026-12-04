@@ -79,7 +79,14 @@ private vulnerability reporting form.
 
 ## Dependencies
 
-- **SBOM generation**: Generated on every CI run.
-- **Trivy scanning**: Filesystem scans against the source tree in CI.
-- **govulncheck**: Go vulnerability scanner run as part of the security job.
-- **Dependabot**: Automated dependency updates for Go modules and GitHub Actions.
+- **SBOM generation**: `syft` SPDX-JSON (`SBOM.spdx.json` committed; generated on every CI run; release scaffolding). 
+- **govulncheck**: Go vulnerability scanner run as a CI gate (`govulncheck ./...`).
+- **CodeQL**: GitHub CodeQL `security-extended` SAST (`.github/workflows/codeql.yml`).
+- **Trivy scanning**: Filesystem scans against the source tree in CI (`.github/workflows/trivy.yml`).
+- **Secret scanning**: `gitleaks` (`.github/workflows/secret-scan.yml` + CI step); no committed secrets.
+- **Dependabot**: Automated dependency updates for Go modules, npm, and GitHub Actions.
+- **OpenSSF Scorecard**: `ossf/scorecard-action` (`.github/workflows/scorecard.yml`); local `scorecard --local`.
+- **Fuzzing**: native Go fuzzing (`internal/lep/fuzz_test.go`) + ClusterFuzzLite (`.clusterfuzzlite/`, `cflite-*.yml`).
+- **SLSA / signed releases**: `slsa-github-generator` L3 + `checksums.sha256` scaffolding (cannot be earned locally).
+
+See `BEST-PRACTICES-EVIDENCE.md` for OpenSSF Best Practices evidence (human submission required).

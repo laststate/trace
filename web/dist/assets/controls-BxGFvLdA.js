@@ -1,2 +1,0 @@
-var e=(e,t)=>{let n=!1,r=t=>{n||e.events.emit({command:`preferences`,error:t,type:`command:error`})},i=e.events.on(`preferences:requested`,()=>{(async()=>{try{await t.openPreferences()}catch(e){r(e)}})()}),a=()=>{if(n)return;let r=null;try{r=t.getPermissions()}catch{}e.set.externalPermissions(r??{})},o;try{o=t.subscribe(a)}catch(t){return e.set.externalPermissions({}),r(t),n=!0,i(),()=>{}}return a(),()=>{n=!0,o(),i()}};export{e as connectConsentSource};
-//# sourceMappingURL=controls-BxGFvLdA.js.map
