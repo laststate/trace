@@ -49,8 +49,7 @@ export default function AnomalyView() {
         Anomaly Detection
       </h2>
       <p className="meta">
-        On-device and server-side anomaly detection. Thresholds configurable per metric.
-        When enabled (LS_ENABLE_ANOMALY=ON), Latch adds anomaly breadcrumbs and flags LEP envelopes.
+        On-device and server-side anomaly detection. Thresholds configurable per metric. Latch's `anomaly` feature is a reserved, unimplemented placeholder in this release; anomalies here are computed server-side by Trace.
       </p>
 
       {/* Thresholds */}

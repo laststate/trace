@@ -11,22 +11,17 @@ import (
 )
 
 const (
-	TLVIdentity     uint16 = lep.TLVIdentity
-	TLVReset        uint16 = lep.TLVReset
-	TLVEvent        uint16 = lep.TLVEvent
-	TLVCPU          uint16 = lep.TLVCPU
-	TLVFault        uint16 = lep.TLVFault
-	TLVBreadcrumb   uint16 = lep.TLVBreadcrumb
-	TLVLog          uint16 = lep.TLVLog
-	TLVAssert       uint16 = lep.TLVAssert
-	TLVStack        uint16 = lep.TLVStack
-	TLVBuildID      uint16 = lep.TLVBuildID
-	TLVProjectID    uint16 = lep.TLVProjectID
-	TLVReleaseID    uint16 = lep.TLVReleaseID
-	TLVFirmwareHash uint16 = lep.TLVFirmwareHash
-	TLVBootID       uint16 = lep.TLVBootID
-	TLVAttachment   uint16 = lep.TLVAttachment
-	TLVExtension    uint16 = lep.TLVExtension
+	TLVIdentity   uint16 = lep.TLVIdentity
+	TLVReset      uint16 = lep.TLVReset
+	TLVEvent      uint16 = lep.TLVEvent
+	TLVCPU        uint16 = lep.TLVCPU
+	TLVFault      uint16 = lep.TLVFault
+	TLVBreadcrumb uint16 = lep.TLVBreadcrumb
+	TLVLog        uint16 = lep.TLVLog
+	TLVAssert     uint16 = lep.TLVAssert
+	TLVStack      uint16 = lep.TLVStack
+	TLVAttachment uint16 = lep.TLVAttachment
+	TLVExtension  uint16 = lep.TLVExtension
 )
 
 type Identity struct {
@@ -137,17 +132,8 @@ func Envelope(raw []byte) (Decoded, error) {
 					Type: "log", Message: msg, Category: "log",
 				})
 			}
-		case TLVBuildID:
-			out.Identity.BuildID = asID(t.Value)
-		case TLVProjectID:
-			out.Identity.ProjectID = string(t.Value)
-		case TLVReleaseID:
-			out.Identity.ReleaseID = string(t.Value)
-		case TLVFirmwareHash:
-			out.Identity.FirmwareHash = strings.ToLower(hex.EncodeToString(t.Value))
-		case TLVBootID:
-			out.BootID = asID(t.Value)
-			out.Identity.BootID = out.BootID
+		// Identity is parsed from TLV 1 nested strings (above); TLV 0x10-0x14
+		// are CPU64/BLACKBOX/MISSION/TIME_SYNC/PROVISIONING, not BuildID.
 		case TLVAttachment:
 			out.Attachments = append(out.Attachments, parseAttachment(t.Value))
 		case TLVExtension:

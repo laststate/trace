@@ -24,7 +24,4 @@ func TestReexportEncodeValidate(t *testing.T) {
 	if protocol.Magic != "LSTP" {
 		t.Fatal()
 	}
-	if protocol.TLVBootID == 0 || protocol.TLVAttachment == 0 {
-		t.Fatal()
-	}
 }

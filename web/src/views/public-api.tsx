@@ -118,7 +118,7 @@ export default function PublicAPI() {
 
             <h4>Opt-out</h4>
             <ul style={{ paddingLeft: 16 }}>
-              <li>Device owners: disable via Latch config <code>LS_PUBLIC_TELEMETRY=false</code></li>
+              <li>Organizations: disable public analytics here</li>
               <li>Organizations: disable via Trace settings <code>PUBLIC_CRASH_API=false</code></li>
             </ul>
 

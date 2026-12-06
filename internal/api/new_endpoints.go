@@ -733,7 +733,7 @@ Usage:
 - Not for identifying individual devices or users
 
 Opt-out:
-- Device owners: LS_PUBLIC_TELEMETRY=false in Latch config
+- Organizations: disable public analytics here
 - Organizations: PUBLIC_CRASH_API=false in Trace settings
 
 Rate Limiting:
