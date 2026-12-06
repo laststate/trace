@@ -35,29 +35,33 @@ const (
 	TypeCoredump   uint8 = 8
 
 	// Well-known TLV types (aligned with laststate/protocol + latch envelope.h).
-	TLVIdentity     uint16 = 0x0001
-	TLVReset        uint16 = 0x0002 // NOT timestamp — protocol registry
-	TLVEvent        uint16 = 0x0003
-	TLVCPU          uint16 = 0x0004
-	TLVFault        uint16 = 0x0005
-	TLVBreadcrumb   uint16 = 0x0006
-	TLVMetric       uint16 = 0x0007
-	TLVPower        uint16 = 0x0008
-	TLVHealth       uint16 = 0x0009
-	TLVAssert       uint16 = 0x000A
-	TLVPeripheral   uint16 = 0x000B
-	TLVLog          uint16 = 0x000C
-	TLVMemory       uint16 = 0x000D
-	TLVStack        uint16 = 0x000E
-	TLVHeap         uint16 = 0x000F
-	TLVBuildID      uint16 = 0x0010
-	TLVProjectID    uint16 = 0x0011
-	TLVReleaseID    uint16 = 0x0012
-	TLVFirmwareHash uint16 = 0x0013
-	TLVBootID       uint16 = 0x0014 // Trace extension (not in core 1–15 table)
-	TLVAttachment   uint16 = 0x0020
-	TLVExtension    uint16 = 0x00F0
-	TLVCustomStart  uint16 = 0x8000
+	TLVIdentity   uint16 = 0x0001
+	TLVReset      uint16 = 0x0002 // NOT timestamp — protocol registry
+	TLVEvent      uint16 = 0x0003
+	TLVCPU        uint16 = 0x0004
+	TLVFault      uint16 = 0x0005
+	TLVBreadcrumb uint16 = 0x0006
+	TLVMetric     uint16 = 0x0007
+	TLVPower      uint16 = 0x0008
+	TLVHealth     uint16 = 0x0009
+	TLVAssert     uint16 = 0x000A
+	TLVPeripheral uint16 = 0x000B
+	TLVLog        uint16 = 0x000C
+	TLVMemory     uint16 = 0x000D
+	TLVStack      uint16 = 0x000E
+	TLVHeap       uint16 = 0x000F
+	// Protocol registry TLV IDs. TLV 0x10-0x13 are CPU64/BLACKBOX/MISSION/
+	// TIME_SYNC — NOT BuildID/ProjectID/ReleaseID/FirmwareHash. Identity lives
+	// nested inside TLV 1; unknown TLVs are skipped by length.
+	TLVCPU64         uint16 = 16
+	TLVBlackbox      uint16 = 17
+	TLVMission       uint16 = 18
+	TLVTimeSync      uint16 = 19
+	TLVPowerfailSeal uint16 = 23
+	TLVCapabilities  uint16 = 24
+	TLVAttachment    uint16 = 0x0020
+	TLVExtension     uint16 = 0x00F0
+	TLVCustomStart   uint16 = 0x8000
 
 	// Deprecated alias — do not use; type 2 is RESET.
 	TLVTimestamp uint16 = TLVReset

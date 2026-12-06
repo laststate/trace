@@ -22,7 +22,7 @@ const faqs = [
   },
   {
     q: "What is the LEP protocol?",
-    a: "LEP (LastState Event Protocol) v2 is the current frozen wire contract; v1 remains supported for compatibility. It defines transport-independent firmware diagnostic envelopes, identity, integrity, and framing.",
+    a: "LEP (LastState Event Protocol) v2 is the current product wire; v1 is legacy read-only for compatibility. It defines transport-independent firmware diagnostic envelopes, identity, integrity, and framing.",
   },
   {
     q: "How does crash capture work?",

@@ -33,20 +33,15 @@ const (
 	TypePeripheral = lep.TypePeripheral
 	TypeCoredump   = lep.TypeCoredump
 
-	TLVIdentity     = lep.TLVIdentity
-	TLVTimestamp    = lep.TLVTimestamp
-	TLVEvent        = lep.TLVEvent
-	TLVCPU          = lep.TLVCPU
-	TLVFault        = lep.TLVFault
-	TLVAssert       = lep.TLVAssert
-	TLVStack        = lep.TLVStack
-	TLVBuildID      = lep.TLVBuildID
-	TLVProjectID    = lep.TLVProjectID
-	TLVReleaseID    = lep.TLVReleaseID
-	TLVFirmwareHash = lep.TLVFirmwareHash
-	TLVBootID       = lep.TLVBootID
-	TLVAttachment   = lep.TLVAttachment
-	TLVExtension    = lep.TLVExtension
+	TLVIdentity   = lep.TLVIdentity
+	TLVTimestamp  = lep.TLVTimestamp
+	TLVEvent      = lep.TLVEvent
+	TLVCPU        = lep.TLVCPU
+	TLVFault      = lep.TLVFault
+	TLVAssert     = lep.TLVAssert
+	TLVStack      = lep.TLVStack
+	TLVAttachment = lep.TLVAttachment
+	TLVExtension  = lep.TLVExtension
 )
 
 type (

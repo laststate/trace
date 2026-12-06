@@ -8,10 +8,10 @@ import (
 )
 
 // RTOS task awareness (FreeRTOS / Zephyr style TLV layout).
-// TLV type 0x0030 = RTOS snapshot (custom extension until protocol freezes it).
+// 0x0030 is reserved by protocol for probe waveform; use vendor range 0x8000.
 
-const TLVRTOS uint16 = 0x0030
-const TLVProbe uint16 = 0x0031
+const TLVRTOS uint16 = 0x8001
+const TLVProbe uint16 = 0x8002
 
 type Task struct {
 	Name     string `json:"name"`

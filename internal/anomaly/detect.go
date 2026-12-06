@@ -11,7 +11,7 @@
 //
 //	LS_ANOMALY_THRESHOLD_battery_mv=3100
 //	LS_ANOMALY_THRESHOLD_temperature_c=85
-//	LS_ENABLE_ANOMALY=ON (in Latch config.h)
+//	anomaly is a reserved/unimplemented Latch placeholder
 package anomaly
 
 import (

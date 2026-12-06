@@ -19,7 +19,6 @@ func TestIdentityFromEnvelope(t *testing.T) {
 	payload := lep.EncodeTLVs([]lep.TLV{
 		{Type: decode.TLVIdentity, Value: idVal},
 		{Type: decode.TLVEvent, Value: ev},
-		{Type: decode.TLVBuildID, Value: []byte("deadbeef")},
 	})
 	raw, err := lep.Encode(lep.Header{Type: lep.TypeCrash, Architecture: 1, Sequence: 1, EventID: 42}, payload)
 	if err != nil {
@@ -50,13 +49,9 @@ func TestBootIDResetTimestampAttachment(t *testing.T) {
 	// attachment: name_len name mime_len mime content
 	att := []byte{3, 'l', 'o', 'g', 4, 't', 'e', 'x', 't', 'h', 'i'}
 	payload := lep.EncodeTLVs([]lep.TLV{
-		{Type: decode.TLVBootID, Value: []byte("boot-abc")},
 		{Type: decode.TLVReset, Value: reset},
 		{Type: decode.TLVAttachment, Value: att},
 		{Type: decode.TLVExtension, Value: []byte{1, 2, 3}},
-		{Type: decode.TLVProjectID, Value: []byte("proj")},
-		{Type: decode.TLVReleaseID, Value: []byte("1.0")},
-		{Type: decode.TLVFirmwareHash, Value: []byte{0xde, 0xad}},
 	})
 	raw, err := lep.Encode(lep.Header{Type: lep.TypeLog, Architecture: 1}, payload)
 	if err != nil {
@@ -66,26 +61,16 @@ func TestBootIDResetTimestampAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.BootID != "boot-abc" || d.Identity.BootID != "boot-abc" {
-		t.Fatalf("boot=%q", d.BootID)
-	}
 	if d.TimestampMS != 1_700_000_000 {
 		t.Fatalf("ts=%d", d.TimestampMS)
 	}
 	if len(d.Attachments) != 1 || d.Attachments[0].Name != "log" {
 		t.Fatalf("%+v", d.Attachments)
 	}
-	if d.Identity.ProjectID != "proj" || d.Identity.ReleaseID != "1.0" {
-		t.Fatal(d.Identity)
-	}
-	if d.Identity.FirmwareHash != "dead" {
-		t.Fatal(d.Identity.FirmwareHash)
-	}
 	if len(d.Extensions) != 1 {
 		t.Fatal(d.Extensions)
 	}
 }
-
 func TestSeverityNames(t *testing.T) {
 	// map known severities
 	for _, s := range []uint8{0, 1, 2, 3, 4, 5, 99} {
