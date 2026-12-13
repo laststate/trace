@@ -54,7 +54,7 @@ func TestProtocolVectors(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch v.Kind {
-			case "valid", "crypto-aead", "crypto-hmac":
+			case "valid", "crypto-aead", "crypto-hmac", "crypto-hybrid":
 				if _, verr := lep.Validate(data); verr != nil {
 					t.Fatalf("want valid (%s): %v", v.Kind, verr)
 				}
