@@ -49,7 +49,13 @@ jobs:
       - name: Test
         env:
           TRACE_DATABASE_URL: postgres://trace:trace@localhost:5432/trace?sslmode=disable
-        run: go test ./... -count=1
+        run: go test -coverprofile=coverage.txt -covermode=atomic ./... -count=1
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        with:
+          files: coverage.txt
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
       - name: Race (broad)
         env:
           TRACE_DATABASE_URL: postgres://trace:trace@localhost:5432/trace?sslmode=disable

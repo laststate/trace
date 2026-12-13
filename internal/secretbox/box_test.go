@@ -1,8 +1,14 @@
 package secretbox
 
 import (
+	"errors"
+	"strings"
 	"testing"
 )
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("entropy unavailable") }
 
 func TestConfigureAndSealOpen(t *testing.T) {
 	key := "abcdefghijklmnopqrstuvwxyz123456" // 32 bytes
@@ -60,16 +66,29 @@ func TestSealWithoutKey(t *testing.T) {
 	Configure("") // ensure no key
 
 	sealed := Seal("hello")
-	if sealed != "plain:hello" {
-		t.Errorf("expected plain:hello, got %q", sealed)
+	if strings.Contains(sealed, "hello") || !strings.HasPrefix(sealed, "enc-error:") {
+		t.Fatalf("unconfigured box must never return plaintext, got %q", sealed)
 	}
+	if _, err := Open(sealed); err == nil {
+		t.Fatal("opening a key-not-configured marker must fail")
+	}
+}
 
-	plain, err := Open(sealed)
-	if err != nil {
-		t.Fatalf("open plain text should not error: %v", err)
+func TestSealFailsClosedWhenEntropyUnavailable(t *testing.T) {
+	if err := Configure("abcdefghijklmnopqrstuvwxyz123456"); err != nil {
+		t.Fatal(err)
 	}
-	if plain != "hello" {
-		t.Errorf("expected hello, got %q", plain)
+	defer Configure("")
+	oldReader := nonceReader
+	nonceReader = failingReader{}
+	defer func() { nonceReader = oldReader }()
+
+	sealed := Seal("must remain secret")
+	if strings.Contains(sealed, "must remain secret") || !strings.HasPrefix(sealed, "enc-error:") {
+		t.Fatalf("entropy failure must never return plaintext, got %q", sealed)
+	}
+	if _, err := Open(sealed); err == nil {
+		t.Fatal("opening an encryption failure marker must fail")
 	}
 }
 
