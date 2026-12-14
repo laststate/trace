@@ -21,6 +21,12 @@ import (
 	"github.com/laststate/trace/internal/store"
 )
 
+// hybridCurvePreferences prefers the X25519MLKEM768 post-quantum hybrid
+// group for TLS 1.3, then classical groups.
+func hybridCurvePreferences() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+}
+
 // Kind constants for mailer_logs.kind.
 const (
 	KindVerification    = "verification"
@@ -173,7 +179,7 @@ func (m *SMTPMailer) send(ctx context.Context, to, subject, body string) error {
 		return fmt.Errorf("smtp connect: %w", err)
 	}
 	if m.cfg.SMTPSecure == "tls" {
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: m.cfg.SMTPHost})
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: m.cfg.SMTPHost, MinVersion: tls.VersionTLS12, CurvePreferences: hybridCurvePreferences()})
 		conn = tlsConn
 	}
 	client, err := smtp.NewClient(conn, m.cfg.SMTPHost)

@@ -17,10 +17,14 @@ import (
 var (
 	mu   sync.RWMutex
 	aead cipher.AEAD
+	// nonceReader is replaceable by package tests; production uses crypto/rand.
+	nonceReader io.Reader = rand.Reader
 )
 
 // Configure sets the process-wide key. Accepts raw 32-byte, base64, or hex.
-// Empty key disables encryption (Seal returns plaintext with prefix "plain:").
+// An empty key leaves the box unconfigured: Seal fails closed and never
+// returns a value that can be stored as plaintext. Legacy "plain:" values are
+// still readable by Open so existing deployments can migrate.
 func Configure(key string) error {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -62,7 +66,9 @@ func decodeKey(s string) ([]byte, error) {
 	return []byte(s), nil
 }
 
-// Seal encrypts plaintext. Returns "enc:<base64>" or "plain:<text>" if no key.
+// Seal encrypts plaintext and returns "enc:<base64>". Without a configured
+// key it returns a non-secret failure marker; callers must treat it as an
+// error rather than persisting it.
 func Seal(plaintext string) string {
 	if plaintext == "" {
 		return ""
@@ -71,11 +77,13 @@ func Seal(plaintext string) string {
 	g := aead
 	mu.RUnlock()
 	if g == nil {
-		return "plain:" + plaintext
+		return "enc-error:key-not-configured"
 	}
 	nonce := make([]byte, g.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "plain:" + plaintext
+	if _, err := io.ReadFull(nonceReader, nonce); err != nil {
+		// Never turn an entropy failure into plaintext persistence. The marker is
+		// intentionally unreadable as a credential and Open reports the failure.
+		return "enc-error:nonce-generation"
 	}
 	out := g.Seal(nonce, nonce, []byte(plaintext), nil)
 	return "enc:" + base64.StdEncoding.EncodeToString(out)
@@ -88,6 +96,9 @@ func Open(sealed string) (string, error) {
 	}
 	if strings.HasPrefix(sealed, "plain:") {
 		return strings.TrimPrefix(sealed, "plain:"), nil
+	}
+	if strings.HasPrefix(sealed, "enc-error:") {
+		return "", fmt.Errorf("secret encryption failed: %s", strings.TrimPrefix(sealed, "enc-error:"))
 	}
 	if !strings.HasPrefix(sealed, "enc:") {
 		// legacy plaintext secret

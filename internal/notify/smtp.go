@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// hybridCurvePreferences prefers the X25519MLKEM768 post-quantum hybrid
+// group for TLS 1.3, then classical groups.
+func hybridCurvePreferences() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256}
+}
+
 // requireStartTLS returns an error when authentication would be attempted
 // without an encrypted channel. Sending credentials in plaintext is not
 // acceptable; prefer a TLS provider API where possible.
@@ -44,7 +50,7 @@ func sendMailStartTLS(addr string, auth smtp.Auth, user string, from string, to 
 		return err
 	}
 	if hasStartTLS {
-		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, CurvePreferences: hybridCurvePreferences()}); err != nil {
 			_ = c.Quit()
 			return err
 		}

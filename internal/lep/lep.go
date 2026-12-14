@@ -1,5 +1,6 @@
 // Package lep is a minimal LEP codec (aligned with laststate/protocol).
-// Encoders emit the current wire version (2); decoders accept v1 and v2.
+// Encoders emit the current wire version (2); decoders accept v1, v2 and the
+// v3 hybrid layout (structural validation only; crypto stays in Relay).
 package lep
 
 import (
@@ -14,15 +15,22 @@ const (
 	Magic           = "LSTP"
 	Version1        = 1
 	Version2        = 2
+	Version3        = 3
 	MinVersion      = Version1
 	CurrentVersion  = Version2
+	MaxVersion      = Version3
 
 	FlagAuthenticated uint8 = 1 << 0
 	FlagEncrypted     uint8 = 1 << 1
 	FlagAEAD          uint8 = 1 << 2
 	FlagTruncated     uint8 = 1 << 3
 	FlagCompressed    uint8 = 1 << 4
-	KnownFlags              = FlagAuthenticated | FlagEncrypted | FlagAEAD | FlagTruncated | FlagCompressed
+	FlagHybrid        uint8 = 1 << 5
+	KnownFlags              = FlagAuthenticated | FlagEncrypted | FlagAEAD | FlagTruncated | FlagCompressed | FlagHybrid
+
+	// V3MetadataSize is the v3 hybrid metadata block: nonce, key id, X25519
+	// public key, ML-KEM-768 ciphertext, Ed25519 and ML-DSA-65 signatures.
+	V3MetadataSize = 24 + 4 + 32 + 1088 + 64 + 3309
 
 	// Event types (header type byte).
 	TypeCrash      uint8 = 1
@@ -115,10 +123,10 @@ func Validate(data []byte) (Header, error) {
 		Sequence: binary.LittleEndian.Uint32(data[8:12]), EventID: binary.LittleEndian.Uint32(data[12:16]),
 		PayloadLength: binary.LittleEndian.Uint32(data[16:20]),
 	}
-	if h.Version < MinVersion || h.Version > CurrentVersion {
+	if h.Version < MinVersion || h.Version > MaxVersion {
 		return h, &ValidationError{Kind: ErrorUnsupported, Field: "version", Reason: fmt.Sprintf("%d", h.Version)}
 	}
-	if h.Flags&^KnownFlags != 0 {
+	if h.Flags&^uint8(KnownFlags) != 0 {
 		return h, &ValidationError{Kind: ErrorUnsupported, Field: "flags", Reason: fmt.Sprintf("0x%02x", h.Flags)}
 	}
 	if (h.Flags&FlagEncrypted != 0) != (h.Flags&FlagAEAD != 0) {
@@ -129,10 +137,23 @@ func Validate(data []byte) (Header, error) {
 	}
 
 	metadata, auth := 0, 0
-	if h.Flags&FlagAEAD != 0 {
-		metadata, auth = 28, 16
-	} else if h.Flags&FlagAuthenticated != 0 {
-		auth = 32
+	if h.Version == Version3 {
+		switch h.Flags {
+		case 0:
+		case FlagAuthenticated | FlagEncrypted | FlagAEAD | FlagHybrid:
+			metadata, auth = V3MetadataSize, 16
+		default:
+			return h, &ValidationError{Kind: ErrorCorrupt, Field: "flags", Reason: "v3 requires the hybrid suite flags"}
+		}
+	} else {
+		if h.Flags&FlagHybrid != 0 {
+			return h, &ValidationError{Kind: ErrorUnsupported, Field: "flags", Reason: "hybrid suite requires version 3"}
+		}
+		if h.Flags&FlagAEAD != 0 {
+			metadata, auth = 28, 16
+		} else if h.Flags&FlagAuthenticated != 0 {
+			auth = 32
+		}
 	}
 	overhead := HeaderSize + metadata + 4 + auth
 	if len(data) < overhead || uint64(h.PayloadLength) != uint64(len(data)-overhead) {
@@ -159,7 +180,9 @@ func Payload(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	metadata := 0
-	if h.Flags&FlagAEAD != 0 {
+	if h.Flags&FlagHybrid != 0 {
+		metadata = V3MetadataSize
+	} else if h.Flags&FlagAEAD != 0 {
 		metadata = 28
 	}
 	start := HeaderSize + metadata

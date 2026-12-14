@@ -1,7 +1,7 @@
 {
-  "name": "lep-v2",
-  "version": "2",
-  "accepted_versions": [1, 2],
+  "name": "lep",
+  "version": "3",
+  "accepted_versions": [1, 2, 3],
   "keys": [
     {
       "id": "envelope-test-key",
@@ -28,6 +28,12 @@
       "path": "valid/lep-v2-basic.hex",
       "kind": "valid",
       "version": 2
+    },
+    {
+      "id": "valid-v3-basic",
+      "path": "valid/lep-v3-basic.hex",
+      "kind": "valid",
+      "version": 3
     },
     {
       "id": "valid-latch-platform-contexts",
@@ -58,6 +64,12 @@
       "kind": "crypto-aead",
       "version": 2,
       "key": "envelope-test-key"
+    },
+    {
+      "id": "crypto-hybrid-v3",
+      "path": "crypto/hybrid-v3.hex",
+      "kind": "crypto-hybrid",
+      "version": 3
     },
     {
       "id": "crypto-hmac-v1",

@@ -462,7 +462,7 @@ func (s *Server) checkInsecureDefaults() []string {
 
 	// Secrets key: AES-GCM at-rest encryption disabled.
 	if s.Cfg.SecretsKey == "" {
-		warnings = append(warnings, "TRACE_SECRETS_KEY not set — secrets are stored in plaintext")
+		warnings = append(warnings, "TRACE_SECRETS_KEY not set — secret writes fail closed; configure a key before storing channel/alert secrets")
 	}
 
 	// Admin password: empty means auto-generated, which is fine for dev but
